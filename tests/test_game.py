@@ -1,0 +1,145 @@
+"""Plays NewtonGambit in the simulated Newton.       (needs python-chess and Pillow)
+
+    python3 tests/test_game.py [-p] [folder for pictures]
+
+-p tests NewtonGambit.pkg instead of the source."""
+import sys, random, textwrap
+import chess, newton
+from newton import *
+if '-p' in sys.argv: sys.argv.remove('-p'); newton.PKG = os.path.join(HERE, '..', 'NewtonGambit.pkg')
+PICS = sys.argv[1] if len(sys.argv) > 1 else None; rng = random.Random(3)
+def ok(n): e = getattr(n.ip, 'errors', []); assert not e, e
+def send(n, m, *a): return n.ip.send(n.base, m, list(a))
+def G(n, k): return n.v('g').get(sym(k))
+def phase(n): return str(n.v('gPhase'))
+def text(n, k): return n.v('views')[sym(k)][sym('text')]
+def shot(n, f):
+    if PICS: n.shot('%s/%s.png' % (PICS, f))
+SQ = lambda q: 21 + q % 8 + q // 8 * 10                 # python-chess's square to ours
+def code(m, board):
+    what = 1 if board.piece_type_at(m.from_square) == 1 and abs(m.from_square - m.to_square) == 16 else 2 if board.is_en_passant(m) else \
+        3 if board.is_kingside_castling(m) else 4 if board.is_queenside_castling(m) else 0
+    return SQ(m.from_square) + SQ(m.to_square) * 128 + (m.promotion or 0) * 16384 + what * 131072
+def same(n, board):
+    """the Newton's game and python-chess's agree"""
+    b = G(n, 'b'); pm = board.piece_map()
+    for q in range(64): p = pm.get(q); assert b[SQ(q)] == (p.piece_type + (0 if p.color else 6) if p else 0)
+    assert all(b[i] == -1 for i in range(120) if not (20 < i < 99 and 1 <= i % 10 <= 8))
+    assert G(n, 'side') == (0 if board.turn else 1); assert list(G(n, 'kings')) == [SQ(board.king(True)), SQ(board.king(False))]
+    L = list(n.v('gLegal')); assert len(set(L)) == len(L) and set(L) == {code(m, board) for m in board.legal_moves}, board.fen()
+    assert bool(n.v('gCheck')) == board.is_check()
+def over(board):
+    o = board.outcome(claim_draw=False)
+    minor = [p for p in board.piece_map().values() if p.piece_type != 6]
+    few = len(minor) < 2 and all(p.piece_type in (2, 3) for p in minor)
+    if board.is_checkmate(): return 1 if board.turn else 0
+    if board.is_stalemate() or few or board.halfmove_clock >= 100 or board.is_repetition(3): return 2
+    return None
+def setup(n, fen):
+    board = chess.Board(fen); g = n.v('g'); b = g[sym('b')]
+    for q in range(64): p = board.piece_at(q); b[SQ(q)] = p.piece_type + (0 if p.color else 6) if p else 0
+    g[sym('side')] = 0 if board.turn else 1; g[sym('kings')][:] = [SQ(board.king(True)), SQ(board.king(False))]
+    g[sym('castle')] = sum(v for v, f in ((1, board.has_kingside_castling_rights(True)), (2, board.has_queenside_castling_rights(True)), (4, board.has_kingside_castling_rights(False)), (8, board.has_queenside_castling_rights(False))) if f)
+    g[sym('passant')] = SQ(board.ep_square) if board.ep_square is not None else 0; g[sym('half')] = 0; del g[sym('hist')][:]
+    send(n, 'Resume'); ok(n); return board
+
+# --- the rules, against python-chess: known hard positions, all moves to a depth, each undone again
+n = Newton(seed=1); ok(n)
+def walk(n, board, depth):
+    send(n, 'Judge'); same(n, board)
+    if not depth: return 1
+    total = 0
+    for m in list(board.legal_moves):
+        send(n, 'Make', code(m, board)); board.push(m); total += walk(n, board, depth - 1); board.pop(); send(n, 'Unmake')
+    send(n, 'Judge'); same(n, board); return total
+COUNTS = ((chess.STARTING_FEN, 2, 400), ('r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1', 2, 2039),
+        ('8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1', 3, 2812), ('r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1', 2, 264),
+        ('rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8', 2, 1486))
+for fen, depth, count in COUNTS:
+    board = setup(n, fen); assert walk(n, board, depth) == count
+print('rules agree with python-chess')
+
+# --- whole games with the pen
+def tap(n, sq):
+    c, r = sq % 10 - 1, sq // 10 - 2
+    if n.v('gTurned'): c = 7 - c
+    else: r = 7 - r
+    s = send(n, 'Layout')[sym('cell')]; n.touch('board', c * s + s // 2, r * s + s // 2); ok(n)
+def finish(n):
+    while phase(n) == 'duel': n.run(50); ok(n)
+def play(n, board, m, skip=False):
+    f, t = SQ(m.from_square), SQ(m.to_square); k = board.piece_type_at(m.from_square); v = board.piece_type_at(m.to_square); who = 0 if board.turn else 1
+    tap(n, f); assert n.v('gSel') == f and {x // 128 % 128 for x in n.v('gMarks')} == {SQ(x.to_square) for x in board.legal_moves if x.from_square == m.from_square}
+    tap(n, t)
+    if m.promotion: assert n.popup[0] == ['Queen', 'Rook', 'Bishop', 'Knight']; n.pick(['', '', 'Knight', 'Bishop', 'Rook', 'Queen'][m.promotion])
+    board.push(m); duel = k == 2 and v == 1 and not n.v('gDuelsOff'); assert (phase(n) == 'duel') == duel
+    if duel:
+        assert text(n, 'status') == 'A duel!' and ('Spurgear' if who == 0 else 'Briarmane') in text(n, 'message')
+        if skip: n.run(rng.randrange(3000)); tap(n, 55) if phase(n) == 'duel' else None; assert phase(n) != 'duel'
+        else: finish(n)
+    ok(n); same(n, board); w = over(board); assert G(n, 'winner') == w and phase(n) == ('play' if w is None else 'over'), (board.fen(), w, G(n, 'winner'))
+ends = {}; duels = 0
+n = Newton(seed=2); n.rate = 10 ** 9
+for q in range(12):
+    n.click('New'); n.pick('New game'); board = chess.Board()
+    if q % 3 == 2: n.click('Turn')
+    while over(board) is None and len(board.move_stack) < 400:
+        L = list(board.legal_moves); d = [m for m in L if board.piece_type_at(m.from_square) == 2 and board.piece_type_at(m.to_square) == 1]; x = [m for m in L if board.is_capture(m)]
+        m = rng.choice(d or (x if x and rng.random() < .5 else L)); duels += bool(d); play(n, board, m, skip=rng.random() < .7)
+        if rng.random() < .05: n.click('Undo'); board.pop(); same(n, board); assert G(n, 'winner') is None
+    e = text(n, 'message').split('. ', 1)[1] if G(n, 'winner') is not None else 'stopped'; ends[G(n, 'why')] = ends.get(G(n, 'why'), 0) + 1
+    if q == 0:
+        shot(n, 'over')
+        while board.move_stack: n.click('Undo'); board.pop(); same(n, board)                  # all the way back
+        n.click('Undo'); assert 'nothing to take back' in text(n, 'message')
+print('games played;', duels, 'duels; ends:', ends)
+
+# --- the endings and the special moves
+def moves(fen, *l):
+    board = setup(n, fen)
+    for u in l: play(n, board, chess.Move.from_uci(u))
+    return text(n, 'message')
+n.click('New'); n.pick('New game')
+t = moves(chess.STARTING_FEN, 'f2f3', 'e7e5', 'g2g4', 'd8h4'); assert 'Checkmate!' in t and text(n, 'status') == 'Moonwood wins!'; shot(n, 'mate')
+assert 'Stalemate' in moves('7k/8/5KQ1/8/8/8/8/8 w - - 0 1', 'g6f7') and text(n, 'status') == 'A draw'
+assert 'enough' in moves('7k/6p1/8/5N2/8/8/8/K7 w - - 0 1', 'f5g7')
+assert 'third time' in moves(chess.STARTING_FEN, *['g1f3', 'g8f6', 'f3g1', 'f6g8'] * 2)
+board = setup(n, '7k/8/5K2/8/8/8/8/R7 w - - 0 1'); n.v('g')[sym('half')] = 99; board.halfmove_clock = 99; play(n, board, chess.Move.from_uci('a1b1')); assert 'Fifty' in text(n, 'message')
+assert "castles on the king's side" in moves('r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1', 'e1g1') and "queen's" in moves('r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1', 'e8c8')
+assert 'in passing' in moves('4k3/8/8/8/4p3/8/3P4/4K3 w - - 0 1', 'd2d4', 'e4d3')
+for p in 'qrbn': assert 'becomes a' in moves('1n2k3/P7/8/8/8/8/8/4K3 w - - 0 1', 'a7b8' + p)
+n.click('Undo'); tap(n, 81); tap(n, 91); n.ip.send(n.popup[1], 'pickCancelledScript', []); n.popup = None; assert phase(n) == 'play' and G(n, 'b')[81] == 1    # not promoting after all
+
+# --- a duel: its steps, what a slow Newton does, skipping, closing in the middle, no memory
+def start(n): n.click('New'); n.pick('New game'); board = setup(n, 'rnbqkbnr/ppp1pppp/8/3p4/8/2N5/PPPPPPPP/R1BQKBNR w KQkq - 0 1'); tap(n, 43); tap(n, 64); assert phase(n) == 'duel'; return board
+steps = n.v('kGbDuels')[0] if newton.PKG else n.ip.g['kgbduels'][0]
+for rate in (10 ** 9, 20000):
+    n = Newton(seed=3); n.rate = rate; start(n); n.tiles.clear(); t = n.ms(); finish(n); assert len(n.tiles) == len(steps)
+    print('a duel at %d codes a second: %.1f s, planned %.1f' % (rate, (n.ms() - t) / 1000, sum(s[10] for s in steps) / 1000))
+assert G(n, 'b')[64] == 2 and G(n, 'b')[43] == 0 and G(n, 'hist')[0][2] == 7
+send(n, 'ShowPages', 'x', Arr([send(n, 'AboutText')])); assert 'ms to draw' in n.v('gPageView')[sym('text')] and '0.1.0' in n.v('gPageView')[sym('text')]; n.click('OK', n.v('gTextSlip'))
+start(n); n.run(900); shot(n, 'duel'); tk = n.v('gToken'); tap(n, 55); assert phase(n) == 'play' and n.v('gToken') != tk; c = len(n.tiles); n.run(5000); assert len(n.tiles) == c
+start(n); n.run(500); n.click('Undo'); assert phase(n) == 'play' and G(n, 'b')[43] == 2
+start(n); n.run(500); p = n.prefs; n.close(n.base); n.run(5000); ok(n); n = Newton(seed=3, prefs=p); assert phase(n) == 'play' and G(n, 'b')[64] == 2 and G(n, 'side') == 1
+n.click('New'); n.pick('New game'); setup(n, 'rnbqkbnr/ppp1pppp/8/3p4/8/2N5/PPPPPPPP/R1BQKBNR w KQkq - 0 1'); tap(n, 43); n.nomemory = True
+send(n, 'Tap', 64); assert n.ip.errors == ['no memory'] and phase(n) == 'play' and G(n, 'side') == 1; n.ip.errors.clear(); n.nomemory = False
+for k, who in ((1, 'Spurgear'), (2, 'Briarmane')):      # only watching changes nothing
+    b = list(G(n, 'b')); n.click('New'); n.pick('Watch ' + who); assert phase(n) == 'duel' and text(n, 'message').startswith(who); n.run(300); finish(n); assert list(G(n, 'b')) == b and phase(n) == 'play'
+
+# --- prefs, help, two sizes of screen, nothing overlapping
+info = next(k for k in n.base[sym('kids')] if n.ip.lookup(k, sym('DoInfoHelp'), False)[1])
+n.ip.send(info, 'DoInfoPrefs', []); n.v('gSoundBox')[sym('viewValue')] = None; n.v('gDuelBox')[sym('viewValue')] = None; n.click('OK', n.v('gPrefsSlip')); assert n.v('gSoundOff') and n.v('gDuelsOff')
+c = n.sounds; n.click('New'); n.pick('New game'); board = setup(n, 'rnbqkbnr/ppp1pppp/8/3p4/8/2N5/PPPPPPPP/R1BQKBNR w KQkq - 0 1'); play(n, board, chess.Move.from_uci('c3d5')); assert n.sounds == c and 'takes Acorn Scout (pawn) on d5' in text(n, 'message')
+n.ip.send(info, 'DoInfoHelp', []); pages = 0
+while n.v('gTextSlip'):
+    t = n.v('gPageView')[sym('text')].replace('\r', '\n'); pages += 1; lines = sum(max(1, len(textwrap.wrap(l, 50))) for l in t.split('\n')); assert lines <= 15, (lines, t)
+    n.click('Next' if pages < 2 else 'OK', n.v('gTextSlip'))
+n.ip.send(info, 'DoInfoAbout', []); n.click('OK', n.v('gTextSlip'))
+for w, h in ((320, 434), (320, 480), (290, 480), (480, 274), (434, 320), (480, 290)):
+    n = Newton(w, h, seed=5); L = send(n, 'Layout'); q = [[b[sym(k)] for k in ('left', 'top', 'right', 'bottom')] for b in list(L[sym('btns')]) + [L[sym(k)] for k in ('status', 'board', 'tray', 'message')]]
+    q += [[L[sym('infoLeft')], L[sym('bottomTop')], L[sym('infoLeft')] + 18, L[sym('bottomTop')] + 16], [w - 22, h - 24, w - 6, h - 6]]
+    for i, a in enumerate(q):
+        assert 0 <= a[0] < a[2] <= w and 0 <= a[1] < a[3] <= h, (w, h, i, a)
+        for j, b in enumerate(q[:i]): assert a[0] >= b[2] or b[0] >= a[2] or a[1] >= b[3] or b[1] >= a[3], (w, h, i, j, a, b)
+    tap(n, 32); shot(n, 'board%d' % w); tap(n, 52)
+ok(n); print('all done')

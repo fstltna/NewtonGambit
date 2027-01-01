@@ -1,0 +1,76 @@
+// Runs NewtonGambit on newton-re (github.com/dparnell/newton-re).  Copy this into its
+// src/host/demo/ and, from the top of newton-re:
+//   build/host/host/newton --display 320x480 --erase --store /tmp/gambit.store --headless 200
+//       --package NewtonGambit.pkg --script src/host/demo/run.ns
+HostInclude("common.ns"); HostInclude("walkhelpers.ns"); HostInclude("apphelpers.ns");
+wtName := "gambit"; gbSym := '|NewtonGambit:fstltna|;
+gbA := nil; gbN := 0;
+later := func(ms, fn) AddDelayedCall(fn, nil, ms);
+gbShot := func(name) ScreenSnapshot("/tmp/g_" & name & ".pgm");
+gbSay := func(what, ok) Print(what & ": " & if ok then "ok" else "FAILED");
+// taps a square, 21 being a1
+gbTap := func(sq) begin
+ local b := gbA.views.board:GlobalBox();
+ call tapAt with (b.left + gbA:SquareX(sq) + 19, b.top + gbA:SquareY(sq) + 19);
+end;
+// plays from, to, from, to...
+gbPlay := func(list, i, done)
+ if i >= Length(list) then call later with (600, done)
+ else begin
+  call gbTap with (list[i]);
+  call later with (350, func() call gbPlay with (list, i + 1, done));
+ end;
+// a picture every time the duel has gone on a few steps
+gbWatch := func(name, done) begin
+ local seen := 0, look;
+ look := func() begin
+  if gbA.gDuel then begin
+   if gbA.gDuel.at >= seen then begin call gbShot with (name & "_" & gbA.gDuel.at); seen := gbA.gDuel.at + 3; end;
+   call later with (40, look);
+  end else call done with ();
+ end;
+ call look with ();
+end;
+call walkSetup with ([2, 0, 45], func() begin
+ UnRegPowerOff('|QuickSheet:host|);
+ call openFromExtras with ("NewtonGambit", gbSym, func() begin
+  gbA := GetRoot().(gbSym);
+  GetRoot().extrasDrawer:Close();
+  call later with (1000, func() begin
+   call gbShot with ("start");
+   call gbPlay with ([35, 55, 84, 64, 22], 0, func() begin
+    call gbShot with ("chosen");
+    call gbPlay with ([43], 0, func() call gbPlay with ([97, 76, 43, 64], 0, func() begin
+     call gbSay with ("a duel", gbA.gPhase = 'duel);
+     call gbWatch with ("duel", func() call later with (700, func() begin
+      call gbShot with ("after");
+      call gbSay with ("the knight is there", gbA.g.b[64] = 2 and gbA.gPhase = 'play);
+      Print("drawing a step takes " & gbA.gDrawTime & " ms here");
+      call gbPlay with ([76, 55], 0, func() begin
+       call gbSay with ("the other duel", gbA.gPhase = 'duel);
+       call later with (1500, func() begin
+        call gbShot with ("other");
+        call gbTap with (21);
+        call later with (600, func() begin
+         call gbSay with ("a tap ends it", gbA.gPhase = 'play and gbA.g.b[55] = 8);
+         call tapButtonText with (gbA, "Undo"); call later with (600, func() begin
+          call gbSay with ("undo", gbA.g.b[55] = 1 and gbA.g.b[76] = 8);
+          local t := Ticks(); for i := 1 to 10 do gbA:Judge(); Print("finding the legal moves: " & (Ticks() - t) * 10 / 6 & " ms here");
+          gbA:ShowPages("About", [(gbA:AboutText())]);
+          call later with (700, func() begin call gbShot with ("about"); gbA.gTextSlip:Close(); gbA:ShowPages("How to play", gbA.kGbHelpPages);
+           call later with (700, func() begin call gbShot with ("help"); call tapButtonText with (gbA.gTextSlip, "Next");
+            call later with (500, func() begin call gbShot with ("help2"); gbA.gTextSlip:Close(); gbA:ShowPrefs();
+             call later with (700, func() begin call gbShot with ("prefs"); gbA.gPrefsSlip:Close(); gbA:Close();
+              call later with (1000, func() begin gbA:Open(); call later with (1000, func() begin
+               call gbShot with ("again"); call gbSay with ("kept", Length(gbA.g.hist) = 5);
+               Print("ALLDONE"); HostQuit(); end); end); end); end); end); end);
+          end);
+        end);
+       end);
+      end);
+     end));
+    end));
+   end);
+  end);
+ end);
+end);

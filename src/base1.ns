@@ -1,0 +1,510 @@
+// ---------------------------------------------------------------------
+//  Base (application) view, part 1: the screen and the course of a game.
+//
+//  g        the game, a frame that is saved as it is:
+//    b        the board, 10 squares wide with a rim of -1 around it, so
+//             that a step off the edge is noticed.  a1 is 21, h1 28, a8 91.
+//             0 empty, 1 to 6 Sunforge's pawn to king, 7 to 12 Moonwood's
+//    side     army to move;  kings: where the two kings are
+//    castle   who may still castle: 1 and 2 Sunforge short and long,
+//             4 and 8 Moonwood
+//    passant  square that a pawn has just jumped over, or 0
+//    half     moves since a capture or a pawn's move
+//    hist     for each move [move, piece, taken, castle, passant, half,
+//             two numbers that stand for the position before it]
+//    winner   nil, an army, or 2 for a draw;  why: in words
+//  gLegal   the legal moves now
+//  gPhase   'opening, 'play, 'duel or 'over
+//  gSel     square of the chosen fighter, or nil;  gMarks: its moves
+//  gDuel    the duel on show, or nil; see part 2
+//  gShown   what each square on the screen looks like, to draw only those
+//           that change; nil to draw everything
+//  gPick    what the open popup is for: 'newGame, or the move to promote
+//  gToken   changes whenever the game goes on; timers from before see that
+//           theirs is out of date and do nothing
+//
+//  A move is one number: from + to * 128 + promotion * 16384 + special * 131072
+// ---------------------------------------------------------------------
+
+DefConst('kGbBase, {
+    viewClass: clView,
+    viewFlags: vApplication + vVisible + vClickable,
+    viewFormat: vfFillWhite + vfFrameBlack + vfPen(2),
+    viewJustify: 0,
+    viewBounds: {left: 0, top: 0, right: 240, bottom: 320},
+    ReorientToScreen: ROM_DefRotateFunc,
+
+    stepChildren: [kGbStatusView, kGbBoardView, kGbTrayView, kGbMessageView,
+                   kGbInfoButton, kGbBtn0, kGbBtn1, kGbBtn2, kGbCloseBox],
+
+    // ---------------- view lifecycle ----------------
+
+    viewSetupFormScript: func()
+    begin
+        local b := GetAppParams();
+        self.gbBase := self;
+        self.views := Clone({});
+        self.viewBounds := RelBounds(b.appAreaLeft, b.appAreaTop,
+                                     b.appAreaWidth, b.appAreaHeight);
+        self.gLayout := nil;
+        self.gToken := 0;
+        self.gMsg := "";
+        self.gSel := nil;
+        self.gMarks := nil;
+        self.gDuel := nil;
+        self.gShown := nil;
+        self.gPick := nil;
+        self.gWatching := nil;
+        self.gDrawTime := nil;
+        :InitRules();
+        :LoadPrefs();
+        if not self.g then :NewGame();
+        self.gPhase := 'opening;
+    end,
+
+    // Changing child views while the app is still opening makes the Newton
+    // skip its first full drawing, so that waits until just afterwards.
+    viewSetupDoneScript: func()
+    begin
+        AddDelayedSend(self, 'FirstPaint, [], 50);
+        nil;
+    end,
+
+    FirstPaint: func()
+    begin
+        if not self.views or not self.views.status then return nil;
+        :Resume();
+        :Dirty();
+    end,
+
+    viewDrawScript: func()
+    begin
+        local b := :LocalBox();
+        :DrawShape(MakeRect(b.left, b.top, b.right, b.bottom), kGbFrameStyle);
+    end,
+
+    viewQuitScript: func()
+    begin
+        self.gToken := self.gToken + 1;
+        self.gDuel := nil;
+        if self.gTextSlip then self.gTextSlip:Close();
+        if self.gPrefsSlip then self.gPrefsSlip:Close();
+        :SavePrefs();
+        self.views := nil;
+        self.g := nil;
+        self.gLegal := nil;
+        self.gShown := nil;
+    end,
+
+    // The squares are 38 dots with the screen upright, and 32 (or less) with
+    // it sideways, when everything else goes to the right of the board.
+    Layout: func()
+    begin
+        local vb, w, h, x, y, c, cw, q, btns;
+        if self.gLayout then return self.gLayout;
+        vb := self.viewBounds;
+        w := vb.right - vb.left;
+        h := vb.bottom - vb.top;
+        btns := Array(3, nil);
+        if h >= 430 then
+        begin
+            c := 38;
+            if w < 312 then c := 32;                // with the button bar beside it
+            x := (w - 8 * c - 4) div 2;
+            q := {cell: c, tiles: if c = 38 then 0 else 24, trayStep: 19, bottomTop: h - 20, infoLeft: 6, btns: btns,
+                  status: RelBounds(4, 4, w - 8, 15),
+                  board: RelBounds(x, 21, 8 * c + 4, 8 * c + 4),
+                  tray: RelBounds((w - 286) div 2, 331, 286, 40),
+                  message: RelBounds(8, 373, w - 16, h - 26 - 373)};
+            for i := 0 to 2 do btns[i] := RelBounds((w - 212) div 2 + i * 72, h - 20, 66, 14);
+        end
+        else
+        begin
+            y := Max(2, (h - 260) div 2);
+            x := 4 + 260 + 6;
+            cw := w - x - 6;                        // width of the column beside the board
+            q := {cell: 32, tiles: 24, trayStep: (cw - 20) div 14, bottomTop: h - 22, infoLeft: x, btns: btns,
+                  status: RelBounds(x, 6, cw, 15),
+                  board: RelBounds(4, y, 260, 260),
+                  tray: RelBounds(x, 25, cw, 40),
+                  message: RelBounds(x, 70, cw, h - 46 - 70)};
+            for i := 0 to 2 do btns[i] := RelBounds(x + i * (cw div 3), h - 42, cw div 3 - 6, 14);
+        end;
+        self.gLayout := q;
+        return q;
+    end,
+
+    // ---------------- drawing ----------------
+
+    DrawCanvas: func(v, key)
+    begin
+        if not self.g then return nil;
+        if key = 'board then :DrawBoard(v) else :DrawTray(v);
+        nil;
+    end,
+
+    DrawBoard: func(v)
+    begin
+        local w := 8 * :Layout().cell + 4;
+        v:DrawShape(MakeRect(0, 0, w, w), kGbFrameStyle);
+        :DrawSquares(v, true);
+        if self.gDuel and self.gDuel.tile then :ShowDuel(v);
+        nil;
+    end,
+
+    // left and top edge of a square
+    SquareX: func(sq)
+    begin
+        local c := sq mod 10 - 1;
+        if self.gTurned then c := 7 - c;
+        return 2 + c * :Layout().cell;
+    end,
+
+    SquareY: func(sq)
+    begin
+        local r := 9 - sq div 10;
+        if self.gTurned then r := 7 - r;
+        return 2 + r * :Layout().cell;
+    end,
+
+    // what a square looks like: the piece, plus 16 chosen, 32 can be moved
+    // to, 64 part of the last move, 128 a king in check
+    Looks: func()
+    begin
+        local b := self.g.b;
+        local l := Array(120, 0);
+        local n := Length(self.g.hist);
+        local m;
+        for r := 20 to 90 by 10 do
+            for sq := r + 1 to r + 8 do l[sq] := b[sq];
+        if n > 0 then
+        begin
+            m := self.g.hist[n - 1][0];
+            l[m mod 128] := l[m mod 128] + 64;
+            l[m div 128 mod 128] := l[m div 128 mod 128] + 64;
+        end;
+        if self.gSel then l[self.gSel] := l[self.gSel] + 16;
+        if self.gMarks then foreach m in self.gMarks do
+            if l[m div 128 mod 128] div 32 mod 2 = 0 then   // (once, though a pawn can promote in four ways)
+                l[m div 128 mod 128] := l[m div 128 mod 128] + 32;
+        if self.gCheck then l[self.g.kings[self.g.side]] := l[self.g.kings[self.g.side]] + 128;
+        return l;
+    end,
+
+    DrawSquares: func(v, all)
+    begin
+        local q := :Layout();
+        local c := q.cell;
+        local was := self.gShown;
+        local now := :Looks();
+        local k, x, y, shade, pc, e;
+        if not was then all := true;
+        for r := 20 to 90 by 10 do
+            for sq := r + 1 to r + 8 do
+            begin
+                k := now[sq];
+                if all or was[sq] <> k then
+                begin
+                    x := :SquareX(sq);
+                    y := :SquareY(sq);
+                    shade := (sq div 10 + sq mod 10 + 1) mod 2;     // a1 is dark: 1
+                    pc := k mod 16;
+                    if pc > 0 then v:CopyBits(kGbTiles[q.tiles + 12 * shade + pc - 1], x, y, 0)
+                    else if shade = 1 then v:DrawShape(MakeRect(x, y, x + c, y + c), kGbDarkStyle)
+                    else v:DrawShape(MakeRect(x, y, x + c, y + c), kGbLightStyle);
+                    if k div 64 mod 2 = 1 then v:DrawShape(MakeRect(x, y, x + c, y + c), kGbLastStyle);
+                    if k div 16 mod 2 = 1 or k >= 128 then
+                    begin
+                        v:DrawShape(MakeRect(x, y, x + c, y + c), kGbRingStyle);
+                        v:DrawShape(MakeRect(x + 3, y + 3, x + c - 3, y + c - 3), kGbInnerStyle);
+                    end;
+                    if k div 32 mod 2 = 1 then
+                        if pc = 0 then
+                            v:DrawShape(MakeOval(x + c div 2 - 6, y + c div 2 - 6, x + c div 2 + 6, y + c div 2 + 6), kGbDotStyle)
+                        else
+                        begin
+                            e := 10;                                // corners around a fighter that can be taken
+                            v:DrawShape([MakePolygon([x, y, x + e, y, x, y + e, x, y]),
+                                         MakePolygon([x + c - 1, y, x + c - 1 - e, y, x + c - 1, y + e, x + c - 1, y]),
+                                         MakePolygon([x, y + c - 1, x + e, y + c - 1, x, y + c - 1 - e, x, y + c - 1]),
+                                         MakePolygon([x + c - 1, y + c - 1, x + c - 1 - e, y + c - 1, x + c - 1, y + c - 1 - e, x + c - 1, y + c - 1])],
+                                        kGbDotStyle);
+                        end;
+                end;
+            end;
+        self.gShown := now;
+        nil;
+    end,
+
+    // who has been taken: Moonwood's above, Sunforge's below
+    DrawTray: func(v)
+    begin
+        local step := :Layout().trayStep;
+        local count := Array(13, 0);
+        local x;
+        foreach q in self.g.hist do count[q[2]] := count[q[2]] + 1;
+        for a := 0 to 1 do
+        begin
+            x := 0;
+            for k := 6 * (1 - a) + 1 to 6 * (1 - a) + 6 do
+                for i := 1 to count[k] do
+                begin
+                    v:CopyBits(kGbMinis[k - 1], x, a * 20, 0);
+                    x := x + step;
+                end;
+        end;
+        nil;
+    end,
+
+    // Brings the screen up to date, without drawing what hasn't changed
+    Paint: func()
+    begin
+        if not self.views or not self.views.board then return nil;
+        if self.gShown then self.views.board:DoDrawing('ChangesNow, [])
+        else self.views.board:Dirty();
+        self.views.tray:Dirty();
+        :UpdateUI();
+        nil;
+    end,
+
+    Sound: func(snd)
+    begin
+        if self.gSoundOff then return nil;
+        try PlaySound(snd); onexception |evt.ex| do nil;
+        nil;
+    end,
+
+    // ---------------- status, messages, buttons ----------------
+
+    StatusText: func()
+    begin
+        local g := self.g;
+        if self.gPhase = 'duel then return "A duel!";
+        if g.winner then
+            if g.winner = 2 then return "A draw"
+            else return kGbArmies[g.winner] && "wins!";
+        if self.gCheck then return kGbArmies[g.side] && "to move: check!";
+        return kGbArmies[g.side] && "to move";
+    end,
+
+    UpdateUI: func()
+    begin
+        if not self.views or not self.views.turn then return nil;
+        SetValue(self.views.status, 'text, :StatusText());
+        SetValue(self.views.message, 'text, self.gMsg & "");
+        nil;
+    end,
+
+    Command: func(cmd, button)
+    begin
+        if not self.g or self.gPhase = 'opening then return nil;
+        if self.gPhase = 'duel then :EndDuel();
+        if cmd = 'newGame then
+        begin
+            self.gPick := 'newGame;
+            :Popup(kGbNewItems, button);
+        end;
+        if cmd = 'undo then
+        begin
+            if Length(self.g.hist) = 0 then self.gMsg := "There is nothing to take back."
+            else
+            begin
+                :Unmake();
+                self.gMsg := "Taken back.";
+                :Sound(kGbStepSnd);
+            end;
+            :Resume();
+        end;
+        if cmd = 'turn then
+        begin
+            self.gTurned := not self.gTurned;
+            self.gShown := nil;
+            :Paint();
+        end;
+        nil;
+    end,
+
+    Popup: func(texts, v)
+    begin
+        local items := Array(0, nil);
+        local b := v:GlobalBox();
+        foreach t in texts do AddArraySlot(items, t);
+        DoPopup(items, b.left, Max(0, b.top - 14 * Length(items)), self);
+        nil;
+    end,
+
+    pickActionScript: func(index)
+    begin
+        local p := self.gPick;
+        self.gPick := nil;
+        if not self.views or not p then return nil;
+        if p = 'newGame then
+        begin
+            if index = 0 then
+            begin
+                :NewGame();
+                :Sound(kGbStepSnd);
+                :Resume();
+            end
+            else
+            begin
+                :Unselect();
+                :Paint();
+                self.gWatching := true;             // the game stays as it is
+                self.gMsg := :Challenge(index - 1);
+                :StartDuel(index - 1);
+            end;
+        end
+        else :Play(p + (kGbQueen - index) * 16384);
+        nil;
+    end,
+
+    pickCancelledScript: func()
+    begin
+        self.gPick := nil;
+        nil;
+    end,
+
+    // ---------------- the course of a game ----------------
+
+    // It changes no views, so it can be used while the application opens.
+    NewGame: func()
+    begin
+        :SetupBoard();
+        self.gTurned := nil;
+        self.gMsg := "Tap a fighter, then a marked square. Knights fight a duel with the pawns they take.";
+        nil;
+    end,
+
+    // Go on from whatever state the game is in: after a move, after
+    // taking one back, and after opening the application
+    Resume: func()
+    begin
+        self.gToken := self.gToken + 1;
+        self.gDuel := nil;
+        :Unselect();
+        :Judge();
+        self.gPhase := 'play;
+        if self.g.winner then self.gPhase := 'over;
+        :Paint();
+        nil;
+    end,
+
+    Unselect: func()
+    begin
+        self.gSel := nil;
+        self.gMarks := nil;
+        nil;
+    end,
+
+    Play: func(m)
+    begin
+        local g := self.g;
+        local pc := g.b[m mod 128];
+        local army := g.side;
+        local foe := g.b[m div 128 mod 128];
+        local duel := pc - army * 6 = kGbKnight and foe > 0 and (foe - 1) mod 6 + 1 = kGbPawn and not self.gDuelsOff;
+        local took;
+        :Unselect();
+        // no marks left around a duel
+        if duel and self.gShown then self.views.board:DoDrawing('ChangesNow, []);
+        :Make(m);
+        took := g.hist[Length(g.hist) - 1][2];
+        self.gMsg := :Report(m, pc, took);
+        if duel then return :StartDuel(army);
+        if took > 6 then :Sound(kGbLeavesSnd)
+        else if took > 0 then :Sound(kGbGearsSnd)
+        else :Sound(kGbStepSnd);
+        :AfterMove();
+        nil;
+    end,
+
+    AfterMove: func()
+    begin
+        :Resume();
+        if self.g.winner then
+        begin
+            self.gMsg := self.gMsg && self.g.why && "Tap New to play again.";
+            if self.g.winner = 2 then :Sound(kGbDrawSnd) else :Sound(kGbWinSnd);
+            :UpdateUI();
+        end;
+        nil;
+    end,
+
+    SquareName: func(sq) SubStr("abcdefgh", sq mod 10 - 1, 1) & (sq div 10 - 1),
+
+    // "Spurgear (knight)"
+    Title: func(pc) kGbNames[pc] && "(" & kGbKinds[(pc - 1) mod 6 + 1] & ")",
+
+    Report: func(m, pc, took)
+    begin
+        local what := m div 131072;
+        local promo := m div 16384 mod 8;
+        local t := kGbArmies[(pc - 1) div 6];
+        local at := :SquareName(m div 128 mod 128);
+        if what = kGbShort then return t && "castles on the king's side.";
+        if what = kGbLong then return t && "castles on the queen's side.";
+        t := :Title(pc);
+        if took > 0 then t := t && "takes" && :Title(took) && "on" && at
+        else t := t && "goes to" && at;
+        if what = kGbPassant then t := t && "in passing";
+        if promo > 0 then t := t && "and becomes a" && kGbKinds[promo];
+        return t & ".";
+    end,
+
+    Challenge: func(army) :Title(army * 6 + kGbKnight) && "challenges" && :Title((1 - army) * 6 + kGbPawn) & "!",
+
+    // ---------------- the pen ----------------
+
+    CanvasTap: func(key, x, y)
+    begin
+        local c, r;
+        if not self.g or not self.views or key <> 'board then return nil;
+        if self.gPhase = 'duel then return :EndDuel();
+        if self.gPhase <> 'play or x < 2 or y < 2 then return nil;
+        c := (x - 2) div :Layout().cell;
+        r := (y - 2) div :Layout().cell;
+        if c > 7 or r > 7 then return nil;
+        if self.gTurned then c := 7 - c else r := 7 - r;
+        :Tap(21 + c + 10 * r);
+        nil;
+    end,
+
+    Tap: func(sq)
+    begin
+        local pc := self.g.b[sq];
+        local m;
+        if self.gMarks then foreach m in self.gMarks do
+            if m div 128 mod 128 = sq then
+            begin
+                if m div 16384 mod 8 = 0 then return :Play(m);
+                // ask what the pawn becomes; the move is kept without it
+                self.gPick := m mod 16384;
+                :Popup(kGbPromotions, self.views.undo);
+                return nil;
+            end;
+        if self.gSel = sq then
+        begin
+            :Unselect();
+            self.gMsg := "";
+            return :Paint();
+        end;
+        :Unselect();
+        self.gMsg := "";
+        if pc > 0 then
+        begin
+            self.gMsg := :Title(pc) & ".";
+            if (pc - 1) div 6 = self.g.side then
+            begin
+                self.gSel := sq;
+                self.gMarks := Array(0, nil);
+                foreach m in self.gLegal do
+                    if m mod 128 = sq then AddArraySlot(self.gMarks, m);
+                if Length(self.gMarks) = 0 then self.gMsg := self.gMsg && "It can't move now.";
+            end
+            else self.gMsg := self.gMsg && "It is" && kGbArmies[self.g.side] & "'s turn.";
+        end;
+        :Paint();
+        nil;
+    end,
+

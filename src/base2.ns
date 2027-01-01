@@ -1,0 +1,556 @@
+    // -----------------------------------------------------------------
+    //  Part 2: the rules, the duels, and what is kept
+    // -----------------------------------------------------------------
+
+    // ---------------- the rules ----------------
+
+    InitRules: func()
+    begin
+        local k := Array(120, 15);
+        // who may still castle after a move from or to a square
+        k[25] := 12;
+        k[28] := 14;
+        k[21] := 13;
+        k[95] := 3;
+        k[98] := 11;
+        k[91] := 7;
+        self.rKeep := k;
+        nil;
+    end,
+
+    SetupBoard: func()
+    begin
+        local b := Array(120, -1);
+        for f := 0 to 7 do
+        begin
+            b[21 + f] := kGbBackRow[f];
+            b[31 + f] := kGbPawn;
+            for r := 41 to 71 by 10 do b[r + f] := 0;
+            b[81 + f] := kGbPawn + 6;
+            b[91 + f] := kGbBackRow[f] + 6;
+        end;
+        self.g := {b: b, side: 0, kings: [25, 95], castle: 15, passant: 0, half: 0,
+                   hist: Array(0, nil), winner: nil, why: nil};
+        nil;
+    end,
+
+    // Can army "foe" take what is on a square?
+    Attacked: func(sq, foe)
+    begin
+        local b := self.g.b;
+        local add := foe * 6;
+        local p := sq - 10 + foe * 20;
+        local dirs := kGbKnightDirs;
+        local pc := kGbKnight + add;
+        local d, s, slider, queen;
+        if b[p - 1] = kGbPawn + add or b[p + 1] = kGbPawn + add then return true;
+        for i := 0 to 7 do if b[sq + dirs[i]] = pc then return true;
+        dirs := kGbKingDirs;
+        queen := kGbQueen + add;
+        slider := kGbRook + add;
+        for i := 0 to 7 do
+        begin
+            if i = 4 then slider := kGbBishop + add;
+            d := dirs[i];
+            s := sq + d;
+            pc := b[s];
+            if pc = kGbKing + add then return true;
+            while pc = 0 do
+            begin
+                s := s + d;
+                pc := b[s];
+            end;
+            if pc = slider or pc = queen then return true;
+        end;
+        return nil;
+    end,
+
+    // adds a pawn's move, four times if it gets to the other side
+    AddPawnMove: func(list, f, t, what)
+    begin
+        local m := f + t * 128 + what * 131072;
+        if t > 90 or t < 30 then
+            for k := kGbKnight to kGbQueen do AddArraySlot(list, m + k * 16384)
+        else AddArraySlot(list, m);
+        nil;
+    end,
+
+    // all moves, also those that leave the king in check
+    ListMoves: func()
+    begin
+        local g := self.g;
+        local b := g.b;
+        local me := g.side;
+        local low := me * 6;                        // mine are from low + 1 to low + 6
+        local up := 10 - me * 20;
+        local list := Array(0, nil);
+        local pc, k, t, x, dirs, first, last, d, base;
+        for r := 20 to 90 by 10 do
+            for f := r + 1 to r + 8 do
+            begin
+                pc := b[f];
+                k := pc - low;
+                if k = kGbPawn then
+                begin
+                    t := f + up;
+                    if b[t] = 0 then
+                    begin
+                        :AddPawnMove(list, f, t, kGbPlain);
+                        if r = 30 + me * 50 and b[t + up] = 0 then AddArraySlot(list, f + (t + up) * 128 + kGbDouble * 131072);
+                    end;
+                    for c := t - 1 to t + 1 by 2 do
+                    begin
+                        x := b[c];
+                        if x > 0 and (x - 1) div 6 <> me then :AddPawnMove(list, f, c, kGbPlain)
+                        else if c = g.passant then AddArraySlot(list, f + c * 128 + kGbPassant * 131072);
+                    end;
+                end
+                else if k > 0 and k <= 6 then
+                begin
+                    dirs := kGbKingDirs;
+                    first := 0;
+                    last := 7;
+                    if k = kGbKnight then dirs := kGbKnightDirs;
+                    if k = kGbRook then last := 3;
+                    if k = kGbBishop then first := 4;
+                    for i := first to last do
+                    begin
+                        d := dirs[i];
+                        t := f + d;
+                        if k >= kGbBishop and k <= kGbQueen then
+                            while b[t] = 0 do
+                            begin
+                                AddArraySlot(list, f + t * 128);
+                                t := t + d;
+                            end;
+                        x := b[t];
+                        if x = 0 or (x > 0 and (x - 1) div 6 <> me) then AddArraySlot(list, f + t * 128);
+                    end;
+                    if k = kGbKing and g.castle > 0 then
+                    begin
+                        base := 1 + me * 3;
+                        if Band(g.castle, base) > 0 and b[f + 1] = 0 and b[f + 2] = 0 then
+                            if not :Attacked(f, 1 - me) and not :Attacked(f + 1, 1 - me) then
+                                AddArraySlot(list, f + (f + 2) * 128 + kGbShort * 131072);
+                        if Band(g.castle, base * 2) > 0 and b[f - 1] = 0 and b[f - 2] = 0 and b[f - 3] = 0 then
+                            if not :Attacked(f, 1 - me) and not :Attacked(f - 1, 1 - me) then
+                                AddArraySlot(list, f + (f - 2) * 128 + kGbLong * 131072);
+                    end;
+                end;
+            end;
+        return list;
+    end,
+
+    // puts a move on the board; gives back what it took
+    Put: func(m)
+    begin
+        local g := self.g;
+        local b := g.b;
+        local f := m mod 128;
+        local t := m div 128 mod 128;
+        local promo := m div 16384 mod 8;
+        local what := m div 131072;
+        local pc := b[f];
+        local took := b[t];
+        local up := 10 - g.side * 20;
+        b[f] := 0;
+        b[t] := pc;
+        if promo > 0 then b[t] := promo + g.side * 6;
+        if what = kGbPassant then
+        begin
+            took := b[t - up];
+            b[t - up] := 0;
+        end;
+        if what = kGbShort then
+        begin
+            b[t - 1] := b[t + 1];
+            b[t + 1] := 0;
+        end;
+        if what = kGbLong then
+        begin
+            b[t + 1] := b[t - 2];
+            b[t - 2] := 0;
+        end;
+        if pc = kGbKing + g.side * 6 then g.kings[g.side] := t;
+        return took;
+    end,
+
+    // and takes it off again
+    TakeOff: func(m, pc, took)
+    begin
+        local g := self.g;
+        local b := g.b;
+        local f := m mod 128;
+        local t := m div 128 mod 128;
+        local what := m div 131072;
+        b[f] := pc;
+        b[t] := took;
+        if what = kGbPassant then
+        begin
+            b[t] := 0;
+            b[t - 10 + g.side * 20] := took;
+        end;
+        if what = kGbShort then
+        begin
+            b[t + 1] := b[t - 1];
+            b[t - 1] := 0;
+        end;
+        if what = kGbLong then
+        begin
+            b[t - 2] := b[t + 1];
+            b[t + 1] := 0;
+        end;
+        if pc = kGbKing + g.side * 6 then g.kings[g.side] := f;
+        nil;
+    end,
+
+    ListLegal: func()
+    begin
+        local g := self.g;
+        local me := g.side;
+        local list := Array(0, nil);
+        local pc, took;
+        foreach m in :ListMoves() do
+        begin
+            pc := g.b[m mod 128];
+            took := :Put(m);
+            if not :Attacked(g.kings[me], 1 - me) then AddArraySlot(list, m);
+            :TakeOff(m, pc, took);
+        end;
+        return list;
+    end,
+
+    Make: func(m)
+    begin
+        local g := self.g;
+        local f := m mod 128;
+        local t := m div 128 mod 128;
+        local pc := g.b[f];
+        local q := [m, pc, 0, g.castle, g.passant, g.half, :Key(31), :Key(29)];
+        q[2] := :Put(m);
+        AddArraySlot(g.hist, q);
+        g.castle := Band(Band(g.castle, self.rKeep[f]), self.rKeep[t]);
+        g.half := g.half + 1;
+        if q[2] > 0 or (pc - 1) mod 6 + 1 = kGbPawn then g.half := 0;
+        g.passant := 0;
+        if m div 131072 = kGbDouble then g.passant := (f + t) div 2;
+        g.side := 1 - g.side;
+        nil;
+    end,
+
+    Unmake: func()
+    begin
+        local g := self.g;
+        local n := Length(g.hist) - 1;
+        local q := g.hist[n];
+        g.side := 1 - g.side;
+        :TakeOff(q[0], q[1], q[2]);
+        g.castle := q[3];
+        g.passant := q[4];
+        g.half := q[5];
+        g.winner := nil;
+        g.why := nil;
+        SetLength(g.hist, n);
+        nil;
+    end,
+
+    // A number that is the same when the same position comes back.  (Two
+    // with different factors are as good as the position itself.)
+    Key: func(factor)
+    begin
+        local g := self.g;
+        local b := g.b;
+        local k := g.castle * 2 + g.side + 1;
+        local p := g.passant - 10 + g.side * 20;
+        for r := 20 to 90 by 10 do
+            for sq := r + 1 to r + 8 do k := (k * factor + b[sq]) mod 16777213;
+        // en passant only counts if a pawn stands ready for it
+        if g.passant > 0 then
+            if b[p - 1] = kGbPawn + g.side * 6 or b[p + 1] = kGbPawn + g.side * 6 then
+                k := (k * factor + g.passant) mod 16777213;
+        return k;
+    end,
+
+    // how often this position has been there before
+    SeenBefore: func()
+    begin
+        local h := self.g.hist;
+        local a := :Key(31);
+        local b := :Key(29);
+        local n := 0;
+        // nothing from before the last capture or pawn's move can come back
+        for i := Length(h) - self.g.half to Length(h) - 1 do
+            if h[i][6] = a and h[i][7] = b then n := n + 1;
+        return n;
+    end,
+
+    // neither army has enough left for a mate
+    TooFew: func()
+    begin
+        local b := self.g.b;
+        local n := 0;
+        local k;
+        for r := 20 to 90 by 10 do
+            for sq := r + 1 to r + 8 do
+                if b[sq] > 0 then
+                begin
+                    k := (b[sq] - 1) mod 6 + 1;
+                    if k = kGbPawn or k = kGbRook or k = kGbQueen then return nil;
+                    if k <> kGbKing then n := n + 1;
+                end;
+        return n < 2;
+    end,
+
+    // Lists the legal moves, and finds out whether the game is over
+    Judge: func()
+    begin
+        local g := self.g;
+        self.gLegal := :ListLegal();
+        self.gCheck := :Attacked(g.kings[g.side], 1 - g.side);
+        g.winner := nil;
+        g.why := nil;
+        if Length(self.gLegal) = 0 then
+        begin
+            if self.gCheck then
+            begin
+                g.winner := 1 - g.side;
+                g.why := "Checkmate!";
+            end
+            else
+            begin
+                g.winner := 2;
+                g.why := "Stalemate:" && kGbArmies[g.side] && "can't move.";
+            end;
+        end
+        else if :TooFew() then g.why := "Nobody has enough fighters left to win."
+        else if g.half >= 100 then g.why := "Fifty quiet moves each."
+        else if :SeenBefore() >= 2 then g.why := "The same position for the third time.";
+        if g.why and not g.winner then g.winner := 2;
+        nil;
+    end,
+
+    // ---------------- the duels ----------------
+    //
+    //  kGbDuels has the steps.  Each step is put together in a bitmap, the
+    //  tile, and goes to the screen in one piece, so that nothing flickers.
+    //
+    //  gDuel  steps: the duel's steps;  at: the next one;  due: when, in
+    //         ticks;  tile: the bitmap;  shapes, holes: the pictures used so
+    //         far as shapes, and where they are;  spent, drawn: ticks used
+    //         for drawing, and steps drawn
+
+    StartDuel: func(army)
+    begin
+        local n := Length(kGbFighters);
+        local d := {steps: kGbDuels[army], at: 0, due: Ticks(), tile: nil, back: nil,
+                    shapes: Array(n, nil), holes: Array(n, nil), spent: 0, drawn: 0};
+        self.gToken := self.gToken + 1;
+        self.gPhase := 'duel;
+        self.gDuel := d;
+        try
+        begin
+            d.tile := {shape: MakeBitmap(kGbPanelW, kGbPanelH, {depth: 4}), x: 0, y: 0};
+            d.back := MakeShape(kGbBackdrop);
+        end
+        onexception |evt.ex| do d.tile := nil;
+        if not d.tile then return :EndDuel();       // no memory for it: go on without
+        :UpdateUI();
+        AddDelayedSend(self, 'DuelStep, [self.gToken], 10);
+        nil;
+    end,
+
+    // a picture's shape, moved to x, y
+    Place: func(q, x, y)
+    begin
+        if x <> q.x or y <> q.y then OffsetShape(q.shape, x - q.x, y - q.y);
+        q.x := x;
+        q.y := y;
+        return q.shape;
+    end,
+
+    // a picture from a list, as a shape made the first time it is needed
+    Picture: func(made, pics, n, x, y)
+    begin
+        if not made[n] then made[n] := {shape: MakeShape(pics[n]), x: 0, y: 0};
+        return :Place(made[n], x, y);
+    end,
+
+    DuelStep: func(token)
+    begin
+        local d := self.gDuel;
+        local s, list, t, n, x, y, ok;
+        if token <> self.gToken or not d or not self.views then return nil;
+        if d.at >= Length(d.steps) then return :EndDuel();
+        s := d.steps[d.at];
+        d.at := d.at + 1;
+        t := Ticks();
+        ok := true;
+        try
+        begin
+            list := [kGbCopyStyle, d.back];
+            foreach i in [3, 0, 6] do               // the victim, the attacker, the flash
+            begin
+                n := s[i];
+                x := s[i + 1];
+                y := s[i + 2];
+                if n >= 0 then
+                begin
+                    AddArraySlot(list, kGbHoleStyle);
+                    AddArraySlot(list, :Picture(d.holes, kGbMasks, n, x, y));
+                    AddArraySlot(list, kGbOverStyle);
+                    AddArraySlot(list, :Picture(d.shapes, kGbFighters, n, x, y));
+                end;
+            end;
+            :Place(d.tile, 0, 0);
+            DrawIntoBitmap(list, nil, d.tile.shape);
+            self.views.board:DoDrawing('DuelNow, []);
+        end
+        onexception |evt.ex| do ok := nil;
+        if not ok then return :EndDuel();
+        d.spent := d.spent + Ticks() - t;
+        d.drawn := d.drawn + 1;
+        :DuelSound(s[9]);
+        // a slow Newton shows every step, only later
+        d.due := Max(d.due + s[10] * 6 div 100, Ticks());
+        AddDelayedSend(self, 'DuelStep, [token], Max(5, (d.due - Ticks()) * 100 div 6));
+        nil;
+    end,
+
+    DuelSound: func(n)
+    begin
+        if n = 1 then :Sound(kGbStepSnd);
+        if n = 2 then :Sound(kGbLeapSnd);
+        if n = 3 then :Sound(kGbClashSnd);
+        if n = 5 then :Sound(kGbGearsSnd);
+        if n = 6 then :Sound(kGbLeavesSnd);
+        nil;
+    end,
+
+    // the tile in the middle of the board; DoDrawing calls this too
+    ShowDuel: func(v)
+    begin
+        local w := 8 * :Layout().cell + 4;
+        v:DrawShape([kGbCopyStyle, :Place(self.gDuel.tile, (w - kGbPanelW) div 2, (w - kGbPanelH) div 2)], nil);
+        nil;
+    end,
+
+    // at the end, or when the player has seen enough
+    EndDuel: func()
+    begin
+        local d := self.gDuel;
+        if not d then return nil;
+        if d.drawn > 0 then self.gDrawTime := d.spent * 100 div 6 div d.drawn;
+        self.gDuel := nil;
+        self.gShown := nil;                         // the board comes back
+        if self.gWatching then
+        begin
+            self.gWatching := nil;
+            self.gMsg := "";
+            :Resume();
+        end
+        else :AfterMove();
+        nil;
+    end,
+
+    // ---------------- help, about, prefs ----------------
+
+    AboutText: func()
+    begin
+        local t := "Version" && kGbVersion & "\nChess with animated duels.\n\n(C) 2026 - Marisa Giancarla\ninfo@newtoncity.org\nhttps://newtoncity.org";
+        if self.gDrawTime then t := t & "\n\nLast duel:" && self.gDrawTime && "ms to draw each picture.";
+        return t;
+    end,
+
+    ShowPages: func(title, pages)
+    begin
+        local slip;
+        if not self.views then return nil;
+        if self.gTextSlip then self.gTextSlip:Close();
+        self.gSlipTitle := title & "";
+        self.gPages := pages;
+        self.gPageNo := 0;
+        slip := BuildContext(kGbTextSlip);
+        slip.gbBase := self;
+        slip:Open();
+        self.gTextSlip := slip;
+        nil;
+    end,
+
+    PageButton: func()
+    begin
+        if self.gPageNo < Length(self.gPages) - 1 then return "Next";
+        return "OK";
+    end,
+
+    NextPage: func(btn)
+    begin
+        if self.gPageNo >= Length(self.gPages) - 1 then
+        begin
+            if self.gTextSlip then self.gTextSlip:Close();
+            return nil;
+        end;
+        self.gPageNo := self.gPageNo + 1;
+        if self.gPageView then SetValue(self.gPageView, 'text, self.gPages[self.gPageNo]);
+        SetValue(btn, 'text, :PageButton());
+    end,
+
+    ShowPrefs: func()
+    begin
+        local slip;
+        if self.gPrefsSlip then return nil;
+        slip := BuildContext(kGbPrefsSlip);
+        slip.gbBase := self;
+        slip:Open();
+        self.gPrefsSlip := slip;
+        nil;
+    end,
+
+    PrefsApply: func()
+    begin
+        if self.gSoundBox then self.gSoundOff := not self.gSoundBox.viewValue;
+        self.gSoundBox := nil;
+        if self.gDuelBox then self.gDuelsOff := not self.gDuelBox.viewValue;
+        self.gDuelBox := nil;
+        :SavePrefs();
+    end,
+
+    // ---------------- saving ----------------
+
+    LoadPrefs: func()
+    begin
+        self.g := nil;
+        self.gSoundOff := nil;
+        self.gDuelsOff := nil;
+        self.gTurned := nil;
+        try
+        begin
+            local prefs := GetAppPrefs(kAppSymbol, Clone({game: nil}));
+            if prefs.game then
+            begin
+                self.gSoundOff := prefs.soundOff;
+                self.gDuelsOff := prefs.duelsOff;
+                self.gTurned := prefs.turned;
+                self.gMsg := prefs.msg & "";
+                self.g := DeepClone(prefs.game);
+            end;
+        end
+        onexception |evt.ex| do nil;
+        nil;
+    end,
+
+    SavePrefs: func()
+    begin
+        try
+        begin
+            local prefs := GetAppPrefs(kAppSymbol, Clone({game: nil}));
+            prefs.soundOff := self.gSoundOff;
+            prefs.duelsOff := self.gDuelsOff;
+            prefs.turned := self.gTurned;
+            prefs.msg := self.gMsg & "";
+            prefs.game := DeepClone(self.g);
+            EntryChangeXmit(prefs, kAppSymbol);
+        end
+        onexception |evt.ex| do nil;
+        nil;
+    end
+});
