@@ -12,9 +12,11 @@
 //    half     moves since a capture or a pawn's move
 //    hist     for each move [move, piece, taken, castle, passant, half,
 //             two numbers that stand for the position before it]
+//    level    nil for two players, or 0 to 3;  human: the army that isn't the Newton's
 //    winner   nil, an army, or 2 for a draw;  why: in words
 //  gLegal   the legal moves now
-//  gPhase   'opening, 'play, 'duel or 'over
+//  gPhase   'opening, 'play, 'think, 'duel or 'over
+//  gThink   while the Newton thinks; see part 2;  gHint: the move it suggests
 //  gSel     square of the chosen fighter, or nil;  gMarks: its moves
 //  gDuel    the duel on show, or nil; see part 2
 //  gShown   what each square on the screen looks like, to draw only those
@@ -35,7 +37,7 @@ DefConst('kGbBase, {
     ReorientToScreen: ROM_DefRotateFunc,
 
     stepChildren: [kGbStatusView, kGbBoardView, kGbTrayView, kGbMessageView,
-                   kGbInfoButton, kGbBtn0, kGbBtn1, kGbBtn2, kGbCloseBox],
+                   kGbInfoButton, kGbBtn0, kGbBtn1, kGbBtn2, kGbBtn3, kGbCloseBox],
 
     // ---------------- view lifecycle ----------------
 
@@ -56,9 +58,12 @@ DefConst('kGbBase, {
         self.gPick := nil;
         self.gWatching := nil;
         self.gDrawTime := nil;
+        self.gThink := nil;
+        self.gWork := nil;
+        self.gSpeed := nil;
         :InitRules();
         :LoadPrefs();
-        if not self.g then :NewGame();
+        if not self.g then :NewGame(0);
         self.gPhase := 'opening;
     end,
 
@@ -87,6 +92,8 @@ DefConst('kGbBase, {
     begin
         self.gToken := self.gToken + 1;
         self.gDuel := nil;
+        self.gThink := nil;
+        self.gWork := nil;
         if self.gTextSlip then self.gTextSlip:Close();
         if self.gPrefsSlip then self.gPrefsSlip:Close();
         :SavePrefs();
@@ -105,7 +112,7 @@ DefConst('kGbBase, {
         vb := self.viewBounds;
         w := vb.right - vb.left;
         h := vb.bottom - vb.top;
-        btns := Array(3, nil);
+        btns := Array(4, nil);
         if h >= 430 then
         begin
             c := 38;
@@ -116,7 +123,7 @@ DefConst('kGbBase, {
                   board: RelBounds(x, 21, 8 * c + 4, 8 * c + 4),
                   tray: RelBounds((w - 286) div 2, 331, 286, 40),
                   message: RelBounds(8, 373, w - 16, h - 26 - 373)};
-            for i := 0 to 2 do btns[i] := RelBounds((w - 212) div 2 + i * 72, h - 20, 66, 14);
+            for i := 0 to 3 do btns[i] := RelBounds((w - 234) div 2 + i * 60, h - 20, 54, 14);
         end
         else
         begin
@@ -128,7 +135,7 @@ DefConst('kGbBase, {
                   board: RelBounds(4, y, 260, 260),
                   tray: RelBounds(x, 25, cw, 40),
                   message: RelBounds(x, 70, cw, h - 46 - 70)};
-            for i := 0 to 2 do btns[i] := RelBounds(x + i * (cw div 3), h - 42, cw div 3 - 6, 14);
+            for i := 0 to 3 do btns[i] := RelBounds(x + i * (cw div 4), h - 42, cw div 4 - 4, 14);
         end;
         self.gLayout := q;
         return q;
@@ -283,6 +290,11 @@ DefConst('kGbBase, {
         if g.winner then
             if g.winner = 2 then return "A draw"
             else return kGbArmies[g.winner] && "wins!";
+        if self.gPhase = 'think then
+            if self.gThink and self.gThink.hint then return "Looking for a hint..."
+            else return kGbLevels[g.level] & ": thinking...";
+        if g.level then
+            if self.gCheck then return "Your move: check!" else return "Your move," && kGbArmies[g.side];
         if self.gCheck then return kGbArmies[g.side] && "to move: check!";
         return kGbArmies[g.side] && "to move";
     end,
@@ -310,11 +322,15 @@ DefConst('kGbBase, {
             else
             begin
                 :Unmake();
+                // back to the player's own turn
+                if self.g.level then
+                    if self.g.side <> self.g.human and Length(self.g.hist) > 0 then :Unmake();
                 self.gMsg := "Taken back.";
                 :Sound(kGbStepSnd);
             end;
             :Resume();
         end;
+        if cmd = 'hint and self.gPhase = 'play then :StartThinking(true);
         if cmd = 'turn then
         begin
             self.gTurned := not self.gTurned;
@@ -340,9 +356,9 @@ DefConst('kGbBase, {
         if not self.views or not p then return nil;
         if p = 'newGame then
         begin
-            if index = 0 then
+            if index < 5 then
             begin
-                :NewGame();
+                if index = 4 then :NewGame(nil) else :NewGame(index);
                 :Sound(kGbStepSnd);
                 :Resume();
             end
@@ -373,11 +389,23 @@ DefConst('kGbBase, {
     // ---------------- the course of a game ----------------
 
     // It changes no views, so it can be used while the application opens.
-    NewGame: func()
+    NewGame: func(level)
     begin
         :SetupBoard();
+        self.g.level := level;
+        self.g.human := 0;
         self.gTurned := nil;
+        self.gShown := nil;                         // the board may turn, so draw all of it
         self.gMsg := "Tap a fighter, then a marked square. Pawns and knights fight duels.";
+        if level then
+        begin
+            // the player and the Newton take turns to go first
+            self.g.human := self.gFirst;
+            self.gFirst := 1 - self.gFirst;
+            self.gTurned := self.g.human = 1;
+            if self.g.human = 1 then self.gMsg := "You are Moonwood this time, and the Newton goes first."
+            else self.gMsg := "You are Sunforge, and go first." && self.gMsg;
+        end;
         nil;
     end,
 
@@ -387,10 +415,13 @@ DefConst('kGbBase, {
     begin
         self.gToken := self.gToken + 1;
         self.gDuel := nil;
+        self.gThink := nil;
         :Unselect();
         :Judge();
         self.gPhase := 'play;
-        if self.g.winner then self.gPhase := 'over;
+        if self.g.winner then self.gPhase := 'over
+        else if self.g.level then
+            if self.g.side <> self.g.human then return :StartThinking(nil);
         :Paint();
         nil;
     end,
@@ -411,6 +442,7 @@ DefConst('kGbBase, {
         local duel := nil;
         local took;
         :Unselect();
+        self.gThink := nil;
         // en passant is not a duel: nobody stands on the square
         if foe > 0 and not self.gDuelsOff then duel := :DuelFor(pc, foe);
         // no marks left around a duel

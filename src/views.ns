@@ -15,7 +15,7 @@
 // =====================================================================
 
 // Version shown in About. Bumped with every change; see CHANGELOG.md.
-DefConst('kGbVersion, "0.2.0");
+DefConst('kGbVersion, "0.3.0");
 
 DefConst('kGbFrameStyle, {penSize: 2, penPattern: vfBlack, fillPattern: vfWhite});
 DefConst('kGbLightStyle, {penSize: 1, penPattern: kRGB_Gray1, fillPattern: kRGB_Gray1});
@@ -56,12 +56,18 @@ DefConst('kGbKnightDirs, [21, 19, 12, 8, -21, -19, -12, -8]);
 DefConst('kGbKingDirs, [1, -1, 10, -10, 11, 9, -11, -9]);
 DefConst('kGbBackRow, [4, 2, 3, 5, 6, 3, 2, 4]);
 
-DefConst('kGbNewItems, ["New game", "Watch a duel"]);
+DefConst('kGbNewItems, ["Easy", "Medium", "Hard", "Expert", "Two players", "Watch a duel"]);
+DefConst('kGbLevels, ["Easy", "Medium", "Hard", "Expert"]);
+// how many moves ahead the Newton looks at most, how long it thinks (in
+// sixtieths of a second), and how far chance may lead it (hundredths of a pawn)
+DefConst('kGbDepth, [1, 2, 30, 30]);
+DefConst('kGbTime, [180, 180, 180, 600]);
+DefConst('kGbWhim, [120, 30, 0, 0]);
 DefConst('kGbPromotions, ["Queen", "Rook", "Bishop", "Knight"]);
 
 DefConst('kGbHelpPages, [
-    "Chess for two players, who take turns with the Newton. Sunforge (pale) goes first, against Moonwood (dark).\n\nTap a fighter, then a marked square. Tap it again to let go of it.\n\nAll the rules are there: castling (move the king two squares), en passant, promotion, and draws by stalemate, by lack of fighters, after fifty quiet moves each, and when a position comes up for the third time.",
-    "When pawns and knights take each other, they fight a duel. Tap to skip it. The other captures have no duels yet.\n\nNew also lets you watch any duel without playing for it.\n\nUndo takes back one move, as often as you like. Turn turns the board around.\n\nTap i, then Prefs, to switch off duels or sounds. The game is kept when you close NewtonGambit."
+    "Chess against the Newton (Easy, Medium, Hard or Expert) or a friend. Sunforge (pale) goes first, against Moonwood (dark). You and the Newton take turns to be Sunforge.\n\nTap a fighter, then a marked square. Tap it again to let go of it.\n\nAll the rules are there: castling (move the king two squares), en passant, promotion, and draws by stalemate, by lack of fighters, after fifty quiet moves each, and when a position comes up for the third time.",
+    "When pawns and knights take each other, they fight a duel. Tap to skip it. The other captures have no duels yet.\n\nNew also lets you watch any duel without playing for it.\n\nHint shows a move that the Newton would make. Undo takes back a move (and the Newton's answer), as often as you like. Turn turns the board around.\n\nTap i, then Prefs, to switch off duels or sounds. The game is kept when you close NewtonGambit."
 ]);
 
 // ---------------------------------------------------------------------
@@ -113,7 +119,8 @@ DefConst('kGbButton, {
 });
 DefConst('kGbBtn0, {_proto: kGbButton, slot: 0, cmd: 'newGame, text: "New"});
 DefConst('kGbBtn1, {_proto: kGbButton, slot: 1, cmd: 'undo,    text: "Undo"});
-DefConst('kGbBtn2, {_proto: kGbButton, slot: 2, cmd: 'turn,    text: "Turn"});
+DefConst('kGbBtn2, {_proto: kGbButton, slot: 2, cmd: 'hint,    text: "Hint"});
+DefConst('kGbBtn3, {_proto: kGbButton, slot: 3, cmd: 'turn,    text: "Turn"});
 // The standard "i" button in the lower left corner
 DefConst('kGbInfoButton, {
     _proto: protoInfoButton,

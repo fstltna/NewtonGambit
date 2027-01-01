@@ -1,6 +1,6 @@
 # NewtonGambit
 
-Version 0.2.0, work in progress. See [CHANGELOG.md](CHANGELOG.md).
+Version 0.3.0, work in progress. See [CHANGELOG.md](CHANGELOG.md).
 
 Chess with animated duels for the MessagePad 2000/2100 (Newton OS 2.1): the Newton version of [HollyGambit](https://github.com/fstltna/HollyGambit).
 
@@ -8,11 +8,11 @@ Chess with animated duels for the MessagePad 2000/2100 (Newton OS 2.1): the Newt
 
 ## What's in it so far
 
-- Chess for two players on one Newton, with castling, en passant, promotion, checkmate and all the usual draws
+- Chess against the Newton (Easy, Medium, Hard or Expert) or a friend, with castling, en passant, promotion, checkmate and all the usual draws
 - Duels between pawns and knights, for both armies: eight in all
-- Undo, turning the board, and a game that is kept when you close it
+- Hints, undo, turning the board, and a game that is kept when you close it
 
-There is no computer player yet, and the other captures have no duels.
+The other captures have no duels yet.
 
 ## Playing
 
@@ -21,12 +21,24 @@ Tap a fighter, then a marked square. Tap a duel to skip it. **New** starts a gam
 ## Please try on a real Newton
 
 - After a duel, **About** says how many milliseconds each picture took to draw. The duel is planned for about 90 ms a picture.
-- How long it takes after a move until you can tap again. That time goes into finding all legal moves, and shows how strong a computer player could be.
+- After a move of the Newton's, About also says how many positions it looked at in a second, and how much memory is free. Something like 20,000 a second is expected on a 2100.
+- How long it takes after a move until you can tap again.
 - Whether the two armies are easy to tell apart on the real screen, and whether the gray smears in the leap.
 
 ## Files
 
 `NewtonGambit.pkg` is the package. `NewtonGambit.ns` and `NewtonGambit.f` (Mac line ends, for NTK) are joined from `src/` by `python3 pkg/join.py`: change things in `src/`. `tools/` makes the pictures, the duels, the sounds and the icon.
+
+## The computer player
+
+`engine/engine.c` is compiled for the 2100's StrongARM by `python3 engine/build.py`, which writes `src/engine.ns`. It needs Debian's `gcc-arm-none-eabi`; the result is included, so this is only for changing it. It looks ahead with an alpha-beta search and works in slices of about a fifth of a second, so that the pen still answers. Its 41 KB of memory (20 KB if there is no room) are on the heap while the game is open.
+
+| Level | Looks ahead | Thinks for at most |
+|---|---|---|
+| Easy | 1 move, with some whims | 3 seconds |
+| Medium | 2 moves, with a few whims | 3 seconds |
+| Hard | as far as it gets | 3 seconds |
+| Expert | as far as it gets | 10 seconds |
 
 ## Adding a duel
 
@@ -56,11 +68,11 @@ Build [tntk](https://github.com/ekoeppen/tntk) with `pkg/newt0-fixes.patch` appl
 
 ## What's been tested
 
-`python3 tests/test_game.py` runs in a simulated Newton. It compares the legal moves with python-chess in thousands of positions, plays whole games with the pen, and tries duels that are skipped, interrupted or short of memory. With `-p` it tests the compiled package.
+`python3 tests/test_game.py` runs in a simulated Newton. It compares the legal moves with python-chess in thousands of positions, plays whole games with the pen, and tries duels that are skipped, interrupted or short of memory. It also plays the computer player at every level, with hints, undo and little memory. With `-p` it tests the compiled package. `tests/engine.py` runs the ARM code itself on an emulated processor (unicorn) or the same code compiled for the PC; the two agree exactly.
 
-On [newton-re](https://github.com/dparnell/newton-re) the package has been installed and duels played upright (`tests/run.ns`). Version 0.1.0 has been seen running in Einstein, at 8 ms a picture.
+On [newton-re](https://github.com/dparnell/newton-re) the package has been installed and duels and the computer player tried upright (`tests/run.ns`). Version 0.1.0 has been seen running in Einstein, at 8 ms a picture.
 
-**Not tested yet:** a real Newton, and building in NTK.
+**Not tested yet:** the computer player in Einstein, a real Newton, and building in NTK.
 
 ## License
 

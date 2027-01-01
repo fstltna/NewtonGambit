@@ -77,6 +77,7 @@ class VM(Interp):
         assert b & 3 == 3, 'odd constant %x' % b
         return s.protos[MP[b >> 2]]
     def call(s, fn, args, rcv=None, impl=None):
+        if isinstance(fn, Frame) and fn.get(sym('class')) == 'bincfunction': return s.native(fn, args)
         if not isinstance(fn, Code): return super().call(fn, args, rcv, impl)
         f = fn.f; n = f[sym('numargs')]; nargs, nloc = n & 0xffff, n >> 16
         if len(args) != nargs: raise NSError('wrong number of arguments: wants %d given %d' % (nargs, len(args)))

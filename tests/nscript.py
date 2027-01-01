@@ -186,6 +186,7 @@ class Parser:
             if s.isv('('): return ('call', v, s.args())
             return ('var', v)
         if v == "'": return ('lit', s.quoted())
+        if v == 'call': f = s.postfix(); s.eat('with'); return ('callf', f, s.args())
         if v == 'true': return ('lit', True)
         if v == 'nil': return ('lit', None)
         if v == 'self': return ('self',)
@@ -265,6 +266,7 @@ class Interp:
     # --- calls
     def call(s, fn, args, rcv=None, impl=None):
         if callable(fn): return fn(*args)
+        if isinstance(fn, Frame) and fn.get(sym('class')) == 'bincfunction': return s.native(fn, args)
         if not isinstance(fn, Func): raise NSError('not a function: %r' % (fn,))
         if len(args) != len(fn.params): raise NSError('wrong number of arguments: %s given %d' % (fn.params, len(args)))
         env = Env(fn.env); env.v.update(zip(fn.params, args))
@@ -387,6 +389,7 @@ class Interp:
         for k, x in e[1]: f[k] = s.ev(x, env, me)
         return f
     def x_func(s, e, env, me): return Func(e[1], e[2], env, me)
+    def x_callf(s, e, env, me): return s.call(s.ev(e[1], env, me), [s.ev(x, env, me) for x in e[2]])
     def x_call(s, e, env, me):
         a = [s.ev(x, env, me) for x in e[2]]
         if e[1] == 'defconst': s.g[a[0]] = freeze(a[1]); return None

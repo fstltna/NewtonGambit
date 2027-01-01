@@ -3,6 +3,13 @@
 The version is set in `src/views.ns` (`kGbVersion`) and shown in the About slip.
 When you build a release, set the same number in NTK's Project Settings.
 
+## 0.3.0 (2026-12-31)
+
+- Play against the Newton: Easy, Medium, Hard or Expert. You take turns to be Sunforge, and the board turns when you are Moonwood.
+- Hint shows a move. Undo also takes back the Newton's answer.
+- The computer player is written in C and compiled for the 2100's own processor.
+- About shows how fast it thinks and how much memory is free.
+
 ## 0.2.0 (2026-12-31)
 
 - Duels for pawn takes pawn, pawn takes knight and knight takes knight, for both armies: eight in all.

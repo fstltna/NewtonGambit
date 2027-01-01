@@ -15,7 +15,7 @@ src = open(root + '/NewtonGambit.ns').read()
 names = re.findall(r"^DefConst\('(\w+)", src, re.M)
 
 def chop(t):                                        # tntk's parser needs short lines
-    return ' &\n'.join('"%s"' % t[i:i + 80] for i in range(0, len(t), 80))
+    return ' &\n'.join('"%s"' % x for x in re.findall(r'(?:\\.|[^\\]){1,80}', t))
 STR = r'"(?:[^"\\]|\\.)*"'
 def fixstr(m):
     t = ''.join(x[1:-1] for x in re.findall(STR, m.group()))

@@ -30,7 +30,7 @@
             b[91 + f] := kGbBackRow[f] + 6;
         end;
         self.g := {b: b, side: 0, kings: [25, 95], castle: 15, passant: 0, half: 0,
-                   hist: Array(0, nil), winner: nil, why: nil};
+                   hist: Array(0, nil), winner: nil, why: nil, level: nil, human: 0};
         nil;
     end,
 
@@ -329,6 +329,167 @@
         nil;
     end,
 
+    // ---------------- the computer player ----------------
+    //
+    //  kGbEngine (engine/engine.c) is code for the Newton's processor.  It is
+    //  called with its memory and how many positions to look at; it answers
+    //  0, or 1 when it is done.  Its memory starts with what it is asked and
+    //  what it has found so far; engine.c says what is where.
+    //
+    //  gThink  hint: it is for the player;  start, limit: in ticks;
+    //          count: positions for the next slice
+    //  gWork   its memory, kept while the application is open
+
+    StartThinking: func(hint)
+    begin
+        local g := self.g;
+        self.gToken := self.gToken + 1;
+        self.gPhase := 'think;
+        self.gThink := {hint: hint, start: Ticks(), limit: if hint then 180 else kGbTime[g.level], count: 200};
+        :Paint();
+        if not :AskEngine(hint) then
+        begin
+            self.gThink := nil;
+            return :Found(nil, hint);
+        end;
+        AddDelayedSend(self, 'ThinkStep, [self.gToken], 20);
+        nil;
+    end,
+
+    // Writes the position into the engine's memory; nil if there is no room
+    AskEngine: func(hint)
+    begin
+        local g := self.g;
+        local b := g.b;
+        local h := g.hist;
+        local n := Length(h);
+        local level := if hint then 2 else g.level;
+        local whim := kGbWhim[level];
+        local first, w, c;
+        // 2048 remembered positions, or 256 when memory is short
+        if not self.gWork then
+        begin
+            try self.gWork := MakeBinary(42068, 'gambit) onexception |evt.ex| do nil;
+            self.gBits := 11;
+        end;
+        if not self.gWork then
+        begin
+            try self.gWork := MakeBinary(20564, 'gambit) onexception |evt.ex| do nil;
+            self.gBits := 8;
+        end;
+        w := self.gWork;
+        if not w then return nil;
+        // It gets the position after the last capture or pawn's move, and the
+        // moves since, so that it knows what would come up again
+        first := Max(n - g.half, n - 100);
+        for i := n - 1 to first by -1 do
+        begin
+            g.side := 1 - g.side;
+            :TakeOff(h[i][0], h[i][1], h[i][2]);
+        end;
+        if n < 8 then whim := Max(whim, 12);        // not always the same opening
+        StuffByte(w, 0, 1);
+        StuffByte(w, 1, g.side);
+        if first < n then
+        begin
+            StuffByte(w, 2, h[first][3]);
+            StuffByte(w, 3, h[first][4]);
+            StuffByte(w, 4, h[first][5]);
+        end
+        else
+        begin
+            StuffByte(w, 2, g.castle);
+            StuffByte(w, 3, g.passant);
+            StuffByte(w, 4, g.half);
+        end;
+        StuffByte(w, 5, kGbDepth[level]);
+        StuffByte(w, 6, whim);
+        StuffByte(w, 7, n - first);
+        for i := 8 to 11 do StuffByte(w, i, Random(0, 255));
+        for i := 0 to 119 do
+        begin
+            c := b[i];
+            if c < 0 then c := 255;
+            StuffByte(w, 12 + i, c);
+        end;
+        for i := first to n - 1 do
+        begin
+            StuffByte(w, 132 + 2 * (i - first), h[i][0] mod 128);
+            StuffByte(w, 133 + 2 * (i - first), h[i][0] div 128 mod 128);
+            :Put(h[i][0]);
+            g.side := 1 - g.side;
+        end;
+        StuffByte(w, 342, self.gBits);
+        return true;
+    end,
+
+    // a slice of thinking, about a fifth of a second, so that the pen and
+    // the buttons still answer
+    ThinkStep: func(token)
+    begin
+        local q := self.gThink;
+        local w := self.gWork;
+        local t := Ticks();
+        local done, used;
+        if token <> self.gToken or not q or not self.views then return nil;
+        try done := call kGbEngine with (w, q.count)
+        onexception |evt.ex| do done := 2;
+        if done = 2 then                            // it can't run here
+        begin
+            self.gThink := nil;
+            return :Found(nil, q.hint);
+        end;
+        used := Ticks() - t;
+        if used < 7 then q.count := Min(q.count * 2, 100000);
+        if used > 18 then q.count := Max(q.count div 2, 50);
+        if done = 1 or Ticks() - q.start >= q.limit then
+        begin
+            // positions a second, for the About box
+            used := (Ticks() - q.start) div 6;
+            t := (ExtractByte(w, 339) * 256 + ExtractByte(w, 340)) * 256 + ExtractByte(w, 341);
+            if used > 4 then self.gSpeed := t * 10 div used;
+            self.gThink := nil;
+            return :Found(:Answer(), q.hint);
+        end;
+        AddDelayedSend(self, 'ThinkStep, [token], 10);
+        nil;
+    end,
+
+    // the legal move that the engine has found
+    Answer: func()
+    begin
+        local w := self.gWork;
+        local m := ExtractByte(w, 332) + ExtractByte(w, 333) * 128 + ExtractByte(w, 334) * 16384;
+        foreach x in self.gLegal do if x mod 131072 = m then return x;
+        return nil;
+    end,
+
+    // m is the move, or nil if the engine couldn't work
+    Found: func(m, hint)
+    begin
+        local l := self.gLegal;
+        if hint then
+        begin
+            self.gPhase := 'play;
+            if m then
+            begin
+                self.gSel := m mod 128;
+                self.gMarks := [m];
+                self.gMsg := "Hint:" && :Title(self.g.b[m mod 128]) && "to" && :SquareName(m div 128 mod 128) & ".";
+            end
+            else self.gMsg := "No hint: there is not enough free memory.";
+            return :Paint();
+        end;
+        if not m then
+        begin
+            // go on all the same: take something, or move anything
+            m := l[Random(0, Length(l) - 1)];
+            foreach x in l do if self.g.b[x div 128 mod 128] > 0 then m := x;
+        end;
+        :Play(m);
+        nil;
+    end,
+
     // ---------------- the duels ----------------
     //
     //  kGbDuels has the steps.  Each step is put together in a bitmap, the
@@ -458,7 +619,10 @@
     AboutText: func()
     begin
         local t := "Version" && kGbVersion & "\nChess with animated duels.\n\n(C) 2026 - Marisa Giancarla\ninfo@newtoncity.org\nhttps://newtoncity.org";
-        if self.gDrawTime then t := t & "\n\nLast duel:" && self.gDrawTime && "ms to draw each picture.";
+        t := t & "\n";
+        if self.gDrawTime then t := t & "\nLast duel:" && self.gDrawTime && "ms to draw each picture.";
+        if self.gSpeed then t := t & "\nLast thinking:" && self.gSpeed && "positions a second.";
+        try t := t & "\nFree memory:" && Stats() div 1024 & "K." onexception |evt.ex| do nil;
         return t;
     end,
 
@@ -523,6 +687,7 @@
         self.gSoundOff := nil;
         self.gDuelsOff := nil;
         self.gTurned := nil;
+        self.gFirst := 0;
         try
         begin
             local prefs := GetAppPrefs(kAppSymbol, Clone({game: nil}));
@@ -531,6 +696,7 @@
                 self.gSoundOff := prefs.soundOff;
                 self.gDuelsOff := prefs.duelsOff;
                 self.gTurned := prefs.turned;
+                if prefs.first then self.gFirst := prefs.first;
                 self.gMsg := prefs.msg & "";
                 self.g := DeepClone(prefs.game);
             end;
@@ -547,6 +713,7 @@
             prefs.soundOff := self.gSoundOff;
             prefs.duelsOff := self.gDuelsOff;
             prefs.turned := self.gTurned;
+            prefs.first := self.gFirst;
             prefs.msg := self.gMsg & "";
             prefs.game := DeepClone(self.g);
             EntryChangeXmit(prefs, kAppSymbol);

@@ -124,6 +124,21 @@ class Newton:
             assert st is None and len(l) % 2 == 0 and (bm[sym('x')], bm[sym('y')]) == (0, 0)
             for a, b in zip(l[::2], l[1::2]): assert sym('transfermode') in a and sym('w') in b, (a, b)
             s.tiles.append([(a[sym('transfermode')], b[sym('of')], b[sym('x')], b[sym('y')]) for a, b in zip(l[::2], l[1::2])])
+        # the engine: what the package holds must be its very code; the same, compiled for this computer, stands in
+        s.power = 20000; s.slices = []; s.broken = False; lib = None
+        def native(f, args):
+            nonlocal lib
+            if s.broken: raise NSError('it can\'t run here')
+            import ctypes
+            if not lib: lib = ctypes.CDLL(os.path.join(HERE, '..', 'engine', 'host.so')); assert bytes(f[sym('code')]) == open(os.path.join(HERE, '..', 'engine', 'engine.bin'), 'rb').read() and (f[sym('numargs')], f[sym('offset')]) == (2, 0)
+            w, n = args; assert type(w) is bytearray and type(n) is int and len(w) == lib.size(w[342])
+            c = (ctypes.c_ubyte * len(w)).from_buffer(w); a = ctypes.cast(ctypes.byref(c, 0), ctypes.c_void_p); fresh = w[0]
+            r = lib.think(a, n); s.asked = n; s.now += n * 1000 // s.power; s.slices.append(n); return r
+        ip.native = native
+        def binary(n, c):
+            if s.nomemory or n > s.room: raise NSError('no memory')
+            return bytearray(n)
+        s.room = 10 ** 9; fn['makebinary'] = binary; fn['stats'] = lambda: 283 * 1024
         fn.update(makebitmap=bitmap, makeshape=shape, offsetshape=move, drawintobitmap=into)
         s.base = F()
         if PKG:
@@ -191,8 +206,8 @@ class Newton:
     def run(s, ms):
         end = s.now + ms
         while s.timers and min(s.timers)[0] <= end:
-            t = min(s.timers); s.timers.remove(t); s.now = t[0]; s.ip.send(t[2], t[3], list(t[4]))
-        s.now = end
+            t = min(s.timers); s.timers.remove(t); s.now = max(s.now, t[0]); s.ip.send(t[2], t[3], list(t[4]))
+        s.now = max(s.now, end)
     def connect(s, ep, opts, x): s.addr = opts[0][sym('data')][sym('arglist')]
     def setspec(s, ep, spec): s.spec = spec; s.buf = ''
     def output(s, ep, text, o, cb):

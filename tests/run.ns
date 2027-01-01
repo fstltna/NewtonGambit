@@ -31,6 +31,27 @@ gbWatch := func(name, done) begin
  end;
  call look with ();
 end;
+// then against the Newton: its ARM code, at two levels, a hint, and sideways
+gbReply := func(done) call waitFor with ("the reply", func() gbA.gPhase = 'play, done, 40);
+gbEngine := func() begin
+ gbA.gFirst := 0; gbA.gPick := 'newGame; gbA:pickActionScript(2);
+ call later with (700, func() call gbPlay with ([35, 55], 0, func() begin
+  call gbShot with ("thinking"); call gbSay with ("Hard is thinking", gbA.gPhase = 'think);
+  call gbReply with (func() begin
+   call gbSay with ("Hard has answered", Length(gbA.g.hist) = 2); Print("its move: " & gbA.gMsg);
+   Print("depth " & ExtractByte(gbA.gWork, 335) & ", " & gbA.gSpeed & " positions a second here");
+   call tapButtonText with (gbA, "Hint");
+   call later with (500, func() call gbReply with (func() begin
+    call gbSay with ("a hint", gbA.gMarks and StrPos(gbA.gMsg, "Hint", 0) = 0); call gbShot with ("hint"); Print(gbA.gMsg);
+    call tapButtonText with (gbA, "New"); call later with (700, func() begin call gbShot with ("menu"); call tapAt with (300, 200);
+     call later with (600, func() begin
+      gbA.gFirst := 1; gbA.gPick := 'newGame; gbA:pickActionScript(0);
+      call later with (1500, func() call gbReply with (func() begin
+       call gbSay with ("Easy goes first", Length(gbA.g.hist) = 1 and gbA.g.human = 1); call gbShot with ("moonwood"); call gbSay with ("the board has turned", gbA.gTurned);
+       gbA:ShowPages("About", [(gbA:AboutText())]);
+       call later with (700, func() begin call gbShot with ("about2"); Print("free heap " & Stats()); Print("ALLDONE"); HostQuit(); end);
+      end)); end); end); end)); end); end));
+end;
 call walkSetup with ([2, 0, 45], func() begin
  UnRegPowerOff('|QuickSheet:host|);
  call openFromExtras with ("NewtonGambit", gbSym, func() begin
@@ -38,6 +59,7 @@ call walkSetup with ([2, 0, 45], func() begin
   GetRoot().extrasDrawer:Close();
   call later with (1000, func() begin
    call gbShot with ("start");
+   gbA.gPick := 'newGame; gbA:pickActionScript(4);          // two players
    call gbPlay with ([35, 55, 84, 64, 22], 0, func() begin
     call gbShot with ("chosen");
     call gbPlay with ([43], 0, func() call gbPlay with ([97, 76, 43, 64], 0, func() begin
@@ -63,7 +85,7 @@ call walkSetup with ([2, 0, 45], func() begin
              call later with (700, func() begin call gbShot with ("prefs"); gbA.gPrefsSlip:Close(); gbA:Close();
               call later with (1000, func() begin gbA:Open(); call later with (1000, func() begin
                call gbShot with ("again"); call gbSay with ("kept", Length(gbA.g.hist) = 5);
-               Print("ALLDONE"); HostQuit(); end); end); end); end); end); end);
+               call gbEngine with (); end); end); end); end); end); end);
           end);
         end);
        end);
