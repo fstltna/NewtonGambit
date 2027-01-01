@@ -15,7 +15,7 @@
 // =====================================================================
 
 // Version shown in About. Bumped with every change; see CHANGELOG.md.
-DefConst('kGbVersion, "0.3.0");
+DefConst('kGbVersion, "0.4.0");
 
 DefConst('kGbFrameStyle, {penSize: 2, penPattern: vfBlack, fillPattern: vfWhite});
 DefConst('kGbLightStyle, {penSize: 1, penPattern: kRGB_Gray1, fillPattern: kRGB_Gray1});
@@ -67,7 +67,7 @@ DefConst('kGbPromotions, ["Queen", "Rook", "Bishop", "Knight"]);
 
 DefConst('kGbHelpPages, [
     "Chess against the Newton (Easy, Medium, Hard or Expert) or a friend. Sunforge (pale) goes first, against Moonwood (dark). You and the Newton take turns to be Sunforge.\n\nTap a fighter, then a marked square. Tap it again to let go of it.\n\nAll the rules are there: castling (move the king two squares), en passant, promotion, and draws by stalemate, by lack of fighters, after fifty quiet moves each, and when a position comes up for the third time.",
-    "When pawns and knights take each other, they fight a duel. Tap to skip it. The other captures have no duels yet.\n\nNew also lets you watch any duel without playing for it.\n\nHint shows a move that the Newton would make. Undo takes back a move (and the Newton's answer), as often as you like. Turn turns the board around.\n\nTap i, then Prefs, to switch off duels or sounds. The game is kept when you close NewtonGambit."
+    "Every capture is fought out in a duel. Tap to skip it.\n\nNew also lets you watch any duel without playing for it: choose who takes whom.\n\nHint shows a move that the Newton would make. Undo takes back a move (and the Newton's answer), as often as you like. Turn turns the board around.\n\nTap i, then Prefs, to switch off duels or sounds. The game is kept when you close NewtonGambit."
 ]);
 
 // ---------------------------------------------------------------------

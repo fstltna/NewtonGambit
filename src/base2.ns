@@ -495,7 +495,11 @@
     //  kGbDuels has the steps.  Each step is put together in a bitmap, the
     //  tile, and goes to the screen in one piece, so that nothing flickers.
     //
-    //  gDuel  steps: the duel's steps;  at: the next one;  due: when, in
+    //  Duels between pawns and knights have their own steps in kGbDuels.  For
+    //  the others kGbAttacks has one for each attacker, where the victim is
+    //  only the number of a pose, and kGbVictims has its pictures.
+    //
+    //  gDuel  steps: the duel's steps;  poses: the victim's, or nil;  at: the next one;  due: when, in
     //         ticks;  tile: the bitmap;  shapes, holes: the pictures used so
     //         far as shapes, and where they are;  spent, drawn: ticks used
     //         for drawing, and steps drawn
@@ -503,8 +507,15 @@
     StartDuel: func(number)
     begin
         local n := Length(kGbFighters);
-        local d := {steps: kGbDuels[number], at: 0, due: Ticks(), tile: nil, back: nil,
+        local d := {steps: nil, poses: nil, at: 0, due: Ticks(), tile: nil, back: nil,
                     shapes: Array(n, nil), holes: Array(n, nil), spent: 0, drawn: 0};
+        if number < 8 then d.steps := kGbDuels[number]
+        else
+        begin
+            number := number - 8;
+            d.steps := kGbAttacks[number div 5];
+            d.poses := kGbVictims[(1 - number div 30) * 5 + number mod 5];
+        end;
         self.gToken := self.gToken + 1;
         self.gPhase := 'duel;
         self.gDuel := d;
@@ -554,6 +565,12 @@
                 n := s[i];
                 x := s[i + 1];
                 y := s[i + 2];
+                if i = 3 and n >= 0 and d.poses then
+                begin
+                    x := x + d.poses[n * 3 + 1];
+                    y := y + d.poses[n * 3 + 2];
+                    n := d.poses[n * 3];
+                end;
                 if n >= 0 then
                 begin
                     AddArraySlot(list, kGbHoleStyle);
@@ -585,6 +602,11 @@
         if n = 4 then :Sound(kGbJabSnd);
         if n = 5 then :Sound(kGbGearsSnd);
         if n = 6 then :Sound(kGbLeavesSnd);
+        if n = 7 then :Sound(kGbBeamSnd);
+        if n = 8 then :Sound(kGbSlamSnd);
+        if n = 9 then :Sound(kGbStormSnd);
+        if n = 10 then :Sound(kGbWhackSnd);
+        if n = 11 then :Sound(kGbTwinkleSnd);
         nil;
     end,
 

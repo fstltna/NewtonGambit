@@ -3,6 +3,12 @@
 The version is set in `src/views.ns` (`kGbVersion`) and shown in the About slip.
 When you build a release, set the same number in NTK's Project Settings.
 
+## 0.4.0 (2026-12-31)
+
+- Every capture is a duel now, en passant included. Bishop, rook, queen and king have HollyGambit's own attacks: the beam, the crashing jump, the storm and the slow swing. Pawns and knights take on the bigger pieces too.
+- New > Watch a duel asks who takes whom.
+- New sounds for the new attacks.
+
 ## 0.3.0 (2026-12-31)
 
 - Play against the Newton: Easy, Medium, Hard or Expert. You take turns to be Sunforge, and the board turns when you are Moonwood.

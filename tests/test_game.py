@@ -74,10 +74,13 @@ def play(n, board, m, skip=False):
     tap(n, f); assert n.v('gSel') == f and {x // 128 % 128 for x in n.v('gMarks')} == {SQ(x.to_square) for x in board.legal_moves if x.from_square == m.from_square}
     tap(n, t)
     if m.promotion: assert n.popup[0] == ['Queen', 'Rook', 'Bishop', 'Knight']; n.pick(['', '', 'Knight', 'Bishop', 'Rook', 'Queen'][m.promotion])
-    board.push(m); duel = k in (1, 2) and v in (1, 2) and not n.v('gDuelsOff'); assert (phase(n) == 'duel') == duel
+    if board.is_en_passant(m): v = 1
+    board.push(m); duel = v is not None and not n.v('gDuelsOff'); assert (phase(n) == 'duel') == duel
     if duel:
-        assert text(n, 'status') == 'A duel!' and ('takes' in text(n, 'message'))
-        want = n.v('kGbDuels') if newton.PKG else n.ip.g['kgbduels']; assert n.v('gDuel')[sym('steps')] is want[who * 4 + (k - 1) * 2 + v - 1]
+        assert text(n, 'status') == 'A duel!' and 'takes' in text(n, 'message')
+        C = lambda x: n.v(x) if newton.PKG else n.ip.g[x.lower()]; d = n.v('gDuel')
+        if k < 3 and v < 3: assert d[sym('steps')] is C('kGbDuels')[who * 4 + (k - 1) * 2 + v - 1] and d[sym('poses')] is None
+        else: assert d[sym('steps')] is C('kGbAttacks')[who * 6 + k - 1] and d[sym('poses')] is C('kGbVictims')[(1 - who) * 5 + v - 1]
         if skip: n.run(rng.randrange(3000)); tap(n, 55) if phase(n) == 'duel' else None; assert phase(n) != 'duel'
         else: finish(n)
     ok(n); same(n, board); w = over(board); assert G(n, 'winner') == w and phase(n) == ('play' if w is None else 'over'), (board.fen(), w, G(n, 'winner'))
@@ -87,8 +90,8 @@ for q in range(12):
     n.click('New'); n.pick('Two'); board = chess.Board()
     if q % 3 == 2: n.click('Turn')
     while over(board) is None and len(board.move_stack) < 400:
-        L = list(board.legal_moves); d = [m for m in L if board.piece_type_at(m.from_square) in (1, 2) and board.piece_type_at(m.to_square) in (1, 2)]; x = [m for m in L if board.is_capture(m)]
-        m = rng.choice(d or (x if x and rng.random() < .5 else L)); duels += bool(d); play(n, board, m, skip=rng.random() < .7)
+        L = list(board.legal_moves); d = [m for m in L if board.is_capture(m) and not (board.piece_type_at(m.from_square) in (1, 2) and board.piece_type_at(m.to_square) in (1, 2))]; x = [m for m in L if board.is_capture(m)]
+        m = rng.choice(d if d and rng.random() < .7 else (x if x and rng.random() < .5 else L)); duels += m in x; play(n, board, m, skip=rng.random() < .7)
         if rng.random() < .05: n.click('Undo'); board.pop(); same(n, board); assert G(n, 'winner') is None
     e = text(n, 'message').split('. ', 1)[1] if G(n, 'winner') is not None else 'stopped'; ends[G(n, 'why')] = ends.get(G(n, 'why'), 0) + 1
     if q == 0:
@@ -126,9 +129,14 @@ start(n); n.run(500); n.click('Undo'); assert phase(n) == 'play' and G(n, 'b')[4
 start(n); n.run(500); p = n.prefs; n.close(n.base); n.run(5000); ok(n); n = Newton(seed=3, prefs=p); assert phase(n) == 'play' and G(n, 'b')[64] == 2 and G(n, 'side') == 1
 n.click('New'); n.pick('Two'); setup(n, 'rnbqkbnr/ppp1pppp/8/3p4/8/2N5/PPPPPPPP/R1BQKBNR w KQkq - 0 1'); tap(n, 43); n.nomemory = True
 send(n, 'Tap', 64); assert n.ip.errors == ['no memory'] and phase(n) == 'play' and G(n, 'side') == 1; n.ip.errors.clear(); n.nomemory = False
-for k in range(8):                                      # only watching changes nothing
-    b = list(G(n, 'b')); n.click('New'); n.pick('Watch'); assert len(n.popup[0]) == 8; name = n.popup[0][k]; n.pick(name); assert phase(n) == 'duel' and text(n, 'message') == name + '.'
-    n.tiles.clear(); finish(n); assert list(G(n, 'b')) == b and phase(n) == 'play' and len(n.tiles) > 30
+seen = set()
+for a in range(12):                                     # every duel there is; only watching changes nothing
+    for v in range(5):
+        b = list(G(n, 'b')); n.click('New'); n.pick('Watch'); assert len(n.popup[0]) == 12; A = n.popup[0][a]; n.pick(A); assert len(n.popup[0]) == 5; V = n.popup[0][v]; n.pick(V)
+        assert phase(n) == 'duel' and text(n, 'message') == '%s takes %s.' % (A, V) and a // 6 != ['Tinder', 'Spurgear', 'Lamplighter', 'Old Boiler', 'Dynamo Queen', 'Acorn Scout'].index(V if V in ('Tinder', 'Spurgear', 'Lamplighter', 'Old Boiler', 'Dynamo Queen') else 'Acorn Scout') // 5
+        n.tiles.clear(); k = len(n.v('gDuel')[sym('steps')]); finish(n); assert list(G(n, 'b')) == b and phase(n) == 'play' and len(n.tiles) == k, (A, V, k, len(n.tiles))
+        for T in n.tiles: seen |= {id(q[1]) for q in T}; assert all(-200 < q[2] < 230 and -220 < q[3] < 160 for q in T), T
+L = n.v('kGbFighters') if newton.PKG else n.ip.g['kgbfighters']; print('pictures never seen:', [i for i, p in enumerate(L) if id(p) not in seen], 'of', len(L))
 
 # --- against the Newton: whole games at every level, hints, undo, leaving while it thinks, little memory
 def wait(n, limit=14000):
@@ -159,7 +167,7 @@ print('against random moves (won, turns, longest wait with duels):', results); a
 n.click('New'); n.pick('Expert'); me = G(n, 'human')
 if me == 0: tap(n, 35); tap(n, 55)
 n.run(500); assert phase(n) == 'think'; p = n.prefs; n.close(n.base); c = len(n.slices); n.run(20000); assert len(n.slices) == c; n = Newton(seed=13, prefs=p); n.rate = 10 ** 9; assert phase(n) == 'think'; wait(n); assert phase(n) == 'play'
-n.click('New'); n.pick('Watch'); n.pick(n.popup[0][0]); wait(n); assert phase(n) == 'play'
+n.click('New'); n.pick('Watch'); n.pick('Antler'); n.pick('Dynamo'); wait(n); assert phase(n) == 'play'
 assert 'positions a second' in send(n, 'AboutText') and 'Free memory: 283K.' in send(n, 'AboutText')
 for room in (30000, 0):                                 # a smaller table, and no engine at all
     n = Newton(seed=14); n.rate = 10 ** 9; n.room = room; n.expected = ['no memory']; n.click('New'); n.pick('Hard')

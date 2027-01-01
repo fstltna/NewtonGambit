@@ -33,6 +33,22 @@ gbWatch := func(name, done) begin
 end;
 // then against the Newton: its ARM code, at two levels, a hint, and sideways
 gbReply := func(done) call waitFor with ("the reply", func() gbA.gPhase = 'play, done, 40);
+// watches some duels, with a picture of each in the middle
+gbFights := func(list, i, done)
+ if i >= Length(list) then call done with ()
+ else begin
+  gbA.gPick := 'watch; gbA:pickActionScript(list[i][0] - 1);
+  call later with (500, func() begin
+   call tapAt with (300, 200);                              // closes the popup
+   call later with (400, func() begin
+    gbA.gAttacker := list[i][0]; gbA.gPick := 'victim; gbA:pickActionScript(list[i][1] - if list[i][0] > 6 then 1 else 7);
+    call later with (2000, func() begin
+     call gbShot with ("fight" & i); call gbSay with (gbA.gMsg, gbA.gPhase = 'duel);
+     call waitFor with ("its end", func() gbA.gPhase = 'play, func() call gbFights with (list, i + 1, done), 20);
+    end);
+   end);
+  end);
+ end;
 gbEngine := func() begin
  gbA.gFirst := 0; gbA.gPick := 'newGame; gbA:pickActionScript(2);
  call later with (700, func() call gbPlay with ([35, 55], 0, func() begin
@@ -44,13 +60,13 @@ gbEngine := func() begin
    call later with (500, func() call gbReply with (func() begin
     call gbSay with ("a hint", gbA.gMarks and StrPos(gbA.gMsg, "Hint", 0) = 0); call gbShot with ("hint"); Print(gbA.gMsg);
     call tapButtonText with (gbA, "New"); call later with (700, func() begin call gbShot with ("menu"); call tapAt with (300, 200);
-     call later with (600, func() begin
+     call later with (600, func() call gbFights with ([[10, 1], [3, 9], [5, 8], [11, 3], [6, 11]], 0, func() begin
       gbA.gFirst := 1; gbA.gPick := 'newGame; gbA:pickActionScript(0);
       call later with (1500, func() call gbReply with (func() begin
        call gbSay with ("Easy goes first", Length(gbA.g.hist) = 1 and gbA.g.human = 1); call gbShot with ("moonwood"); call gbSay with ("the board has turned", gbA.gTurned);
        gbA:ShowPages("About", [(gbA:AboutText())]);
        call later with (700, func() begin call gbShot with ("about2"); Print("free heap " & Stats()); Print("ALLDONE"); HostQuit(); end);
-      end)); end); end); end)); end); end));
+      end)); end)); end); end)); end); end));
 end;
 call walkSetup with ([2, 0, 45], func() begin
  UnRegPowerOff('|QuickSheet:host|);
