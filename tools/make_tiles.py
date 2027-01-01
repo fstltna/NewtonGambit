@@ -21,7 +21,7 @@ MOON = dict(main=g(88), dark=g(34), light=g(150), acc=g(120), accd=g(50), glow=g
 MOON['5FBF62'] = g(125); MOON['C99A5B'] = g(70); SUN['C99A5B'] = g(185)
 art.PAL[:] = [SUN, MOON]; PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING = range(6); Q = 4
 
-def draw(m, k, row, col, scale, W, H, fx, fy, d=1, ground=False):
+def draw(m, k, row, col, scale, W, H, fx, fy, d=1, ground=False, rim=True):
     """a fighter: its darkness and coverage, 0..1"""
     s = art.surface(W * Q, H * Q); c = art.c; c.scale(Q, Q); c.translate(fx, fy); c.scale(d * scale, scale)
     def shadow(*z):
@@ -29,10 +29,10 @@ def draw(m, k, row, col, scale, W, H, fx, fy, d=1, ground=False):
     art.shadow = shadow; art.sprite(m, k, row, col)
     q = np.frombuffer(bytes(s.get_data()), np.uint8).reshape(H * Q, W * Q, 4).astype(float) / 255
     sh = lambda z: z.reshape(H, Q, W, Q).mean((1, 3)); A = sh(q[..., 3]); Y = sh(q[..., 0])
-    if m:                                               # a pale rim, so that it stands out
-        B = draw(0, k, row, col, scale, W, H, fx, fy, d)[1] if ground and m else A      # (none around the shadow)
-        rim = np.maximum(A, np.asarray(Image.fromarray((B * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(3))).astype(float) / 255)
-        Y = Y + (rim - A).clip(0); A = rim
+    if m and rim:                                       # a pale rim, so that it stands out
+        B = draw(m, k, row, col, scale, W, H, fx, fy, d, False, False)[1] if ground else A      # (none around the shadow)
+        R = np.maximum(A, np.asarray(Image.fromarray((B * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(3))).astype(float) / 255)
+        Y = Y + (R - A).clip(0); A = R
     return A - Y, A
 def over(bg, D, A): return np.round(bg * (1 - A) + D * 15).clip(0, 15).astype(int)
 
@@ -77,30 +77,81 @@ class Duel:
     def step(s, ms=90, fx=None, snd=0):
         s.steps.append(s.at(*s.a) + s.at(*s.v) + (s.at(*fx) if fx else [-1, 0, 0]) + [snd, ms])
 STEP, LEAP, CLASH, JAB, GEARS, LEAVES = range(1, 7)
+VX = 118                                                # where the victim stands
+class Scene(Duel):
+    """attacker a of army m against victim v; the poses are HollyGambit's: row 0 idle 0, guard 6,
+    hit 7, cheer 8 and 9; row 1 walking; row 2 a blow, back at 3 and out at 5 and 6; row 3 falling apart"""
+    def __init__(s, m, a, v): super().__init__(); s.m, s.n, s.ak, s.vk = m, 1 - m, a, v
+    def A(s, r, c, x, y=GROUND, f=1, g=True): s.a = (fighter(s.m, s.ak, r, c, f, g), x, y)
+    def V(s, r, c, x=VX, y=GROUND, f=-1, g=True): s.v = (fighter(s.n, s.vk, r, c, f, g), x, y)
+    def walk_in(s, x):
+        s.V(0, 0)
+        for i in range(6): s.A(1, (i * 2) % 8, x - 86 + 86 * (i + 1) / 6.); s.V(0, 0 if i < 3 else 6); s.step(90, snd=STEP if i % 3 == 0 else 0)
+        s.A(0, 0, x); s.step(260)
+    def fall(s, attacker, f):
+        """the victim falls apart; attacker(i) poses the other one"""
+        sound = GEARS if s.n == 0 else LEAVES
+        for i in range(1, 8): s.V(3, i, VX - 2, f=f, g=i < 3 and s.vk == PAWN); attacker(i); s.step(100, snd=sound if i == 1 else 0)
+        s.v = (None, 0, 0); attacker(8); s.step(160, (puff(16), VX - 10 * f, GROUND - 6)); s.step(160, (puff(9), VX - 10 * f, GROUND - 12))
+    def cheer(s, x, f):
+        for i in range(4): s.A(0, 8 + i % 2, x, f=f); s.step(170)
+        s.A(0, 0, x, f=f); s.step(420); return s.steps
+    def leap_and_strike(s, x, high):
+        """over the victim, and a blow from behind"""
+        s.A(2, 2, x); s.step(140)
+        for i in range(1, 9):
+            t = i / 9; s.A(2, 3, x + (166 - x) * t, GROUND - math.sin(math.pi * t) * high, 1 if i < 5 else -1, False)
+            s.V(0, 6) if i < 7 else s.V(0, 7 if s.vk == PAWN else 6, f=1); s.step(80, snd=LEAP if i == 1 else 0)
+        s.A(2, 3, 166, f=-1); s.V(0, 6, f=1); s.step(200, (puff(12), 166, GROUND), STEP)
+        s.A(2, 5, 160, f=-1); s.V(0, 7, f=1); s.step(70, (star(18, 6, .3), VX + 6, GROUND - 40), CLASH)
+        s.A(2, 6, 158, f=-1); s.step(170, (star(27, 9, .1), VX + 6, GROUND - 40))
+        s.fall(lambda i: s.A(*((2, 6) if i < 3 else (2, 8) if i < 8 else (0, 0)), 158, f=-1), 1); return s.cheer(158, -1)
+    def pokes(s, x, y):
+        """three quick ones, as in HollyGambit"""
+        for n in range(3):
+            s.A(2, 3, x - 4); s.V(0, 6); s.step(100)
+            s.A(2, 5, x + 4); s.V(0, 7, VX + 2 * n); s.step(110, (star(13 if n < 2 else 18, 6, .3), VX - 6, GROUND - y), JAB if n < 2 else CLASH)
+        s.fall(lambda i: s.A(*((2, 5) if i < 3 else (0, 0)), x + (4 if i < 3 else 0)), -1); return s.cheer(x, 1)
+
 def knight_takes_pawn(m):
-    d = Duel(); n = 1 - m; VX = 118; A = lambda r, c, x, y=GROUND, f=1, g=True: (fighter(m, KNIGHT, r, c, f, g), x, y)
-    V = lambda r, c, x=VX, y=GROUND, f=-1, g=True: (fighter(n, PAWN, r, c, f, g), x, y)
-    d.v = V(0, 0)
-    for i in range(6):                                  # walks in
-        d.a = A(1, (i * 2) % 8, -24 + 15 * i); d.v = V(0, 0 if i < 3 else 6); d.step(90, snd=STEP if i % 3 == 0 else 0)
-    d.a = A(0, 0, 62); d.step(260)
-    for c, x in ((3, 0), (5, -14)):                     # the pawn jabs, and the knight holds it off
-        d.v = V(2, c, VX + x); d.a = A(0, 6 if c == 5 else 0, 62 if c == 3 else 59)
-        d.step(130 if c == 3 else 70, (star(13, 6, .3), 88, GROUND - 32) if c == 5 else None, CLASH if c == 5 else 0)
-    d.step(150, (star(18, 6, .3), 88, GROUND - 32)); d.v = V(0, 6); d.a = A(0, 0, 60); d.step(240)
-    d.a = A(2, 2, 62); d.step(140)                      # crouches, and leaps over it
-    for i in range(1, 9):
-        t = i / 9; f = 1 if i < 5 else -1; d.a = A(2, 3, 62 + 104 * t, GROUND - math.sin(math.pi * t) * 64, f, False)
-        d.v = V(0, 6) if i < 7 else V(0, 7, f=1); d.step(80, snd=LEAP if i == 1 else 0)
-    d.a = A(2, 3, 166, f=-1); d.v = V(0, 6, f=1); d.step(200, (puff(12), 166, GROUND), STEP)
-    d.a = A(2, 5, 160, f=-1); d.v = V(0, 7, f=1); d.step(70, (star(18, 6, .3), VX + 6, GROUND - 40), CLASH)   # strikes
-    d.a = A(2, 6, 158, f=-1); d.step(170, (star(27, 9, .1), VX + 6, GROUND - 40))
-    for i in range(1, 8):                               # falls apart
-        d.v = V(3, i, VX - 2, f=1, g=i < 3); d.a = A(2, 6 if i < 3 else 8, 158, f=-1); d.step(100, snd=(GEARS if n == 0 else LEAVES) if i == 1 else 0)
-    d.v = (None, 0, 0); d.a = A(0, 0, 158, f=-1); d.step(160, (puff(16), VX - 10, GROUND - 6)); d.step(160, (puff(9), VX - 10, GROUND - 12))
-    for i in range(4): d.a = A(0, 8 + i % 2, 158, f=-1); d.step(170)                                          # cheers
-    d.a = A(0, 0, 158, f=-1); d.step(420); return d.steps
-duels = [knight_takes_pawn(0), knight_takes_pawn(1)]
+    d = Scene(m, KNIGHT, PAWN); d.walk_in(62)
+    d.V(2, 3); d.A(0, 0, 62); d.step(130)                # the pawn jabs, and the knight holds it off
+    d.V(2, 5, VX - 14); d.A(0, 6, 59); d.step(70, (star(13, 6, .3), 88, GROUND - 32), CLASH); d.step(150, (star(18, 6, .3), 88, GROUND - 32))
+    d.V(0, 6); d.A(0, 0, 60); d.step(240); return d.leap_and_strike(62, 64)
+
+def pawn_takes_pawn(m):
+    d = Scene(m, PAWN, PAWN); d.walk_in(70)
+    for who in 0, 1:                                    # one jab each, and both are held off
+        if who: d.A(2, 3, 68); d.V(0, 6)
+        else: d.V(2, 3); d.A(0, 6, 70)
+        d.step(130)
+        if who: d.A(2, 5, 78); d.V(0, 6, VX + 3)
+        else: d.V(2, 5, VX - 10); d.A(0, 6, 67)
+        d.step(70, (star(13, 6, .3), 95, GROUND - 26), CLASH); d.step(130, (star(18, 6, .3), 95, GROUND - 26))
+        d.A(0, 0, 70); d.V(0, 0); d.step(180)
+    return d.pokes(76, 34)
+
+def pawn_takes_knight(m):
+    d = Scene(m, PAWN, KNIGHT); d.walk_in(64)
+    d.V(2, 2); d.step(200); d.V(2, 3); d.step(160)       # a great swing, low...
+    for i, h in enumerate((16, 30, 30, 16)):             # ...and the pawn hops over it
+        d.V(2, 5 if i < 2 else 6, VX - 8); d.A(0, 0, 64, GROUND - h, g=False); d.step(85, snd=LEAP if i == 0 else 0)
+    d.A(0, 0, 64); d.step(80, (puff(9), 64, GROUND), STEP); d.V(0, 0); d.step(240)
+    return d.pokes(76, 30)
+
+def knight_takes_knight(m):
+    d = Scene(m, KNIGHT, KNIGHT); d.walk_in(52)
+    for who in 0, 1:                                    # swords cross twice
+        if who: d.V(2, 3); d.A(0, 6, 52)
+        else: d.A(2, 3, 50); d.V(0, 6)
+        d.step(130)
+        if who: d.V(2, 5, VX - 8); d.A(0, 6, 49)
+        else: d.A(2, 5, 60); d.V(0, 6, VX + 3)
+        d.step(70, (star(13, 6, .3), 86, GROUND - 38), CLASH); d.step(150, (star(18, 6, .3), 86, GROUND - 38))
+        d.A(0, 0, 52); d.V(0, 0); d.step(180)
+    return d.leap_and_strike(54, 70)
+# by army, then attacker, then victim
+duels = [f(m) for m in (0, 1) for f in (pawn_takes_pawn, pawn_takes_knight, knight_takes_pawn, knight_takes_knight)]
 
 def backdrop():
     S = 4; im = Image.new('L', (W * S, H * S), 0); d = ImageDraw.Draw(im); hz = 104
@@ -148,7 +199,8 @@ arr('kGbTiles', T, 'pawn to king of Sunforge, then Moonwood: on a light square, 
 arr('kGbMinis', M, 'the same twelve for the row of taken pieces')
 arr('kGbFighters', F, 'what moves in a duel'); arr('kGbMasks', K, 'and what of it covers the background')
 out.append("DefConst('kGbBackdrop, %s);\n" % B)
-out.append("""// The duels: Spurgear takes an Acorn Scout, Briarmane takes a Tinder.  Each step:
+out.append("""// The duels: for Sunforge, then Moonwood, pawn takes pawn, pawn takes knight,
+// knight takes pawn, knight takes knight.  Each step:
 // attacker (picture, left, top), victim (the same), flash or puff (the same),
 // sound, milliseconds.  Picture -1: nothing there""")
 out.append("DefConst('kGbDuels, [\n%s]);\n" % ',\n'.join('    [' + ',\n     '.join('[%s]' % ', '.join(map(str, s)) for s in d) + ']' for d in duels))
@@ -170,6 +222,6 @@ if len(sys.argv) > 2:
                 if x0 < x1 and y0 < y1: q = a[y0:y1, x0:x1]; z = slice(y0 - y, y1 - y), slice(x0 - x, x1 - x); q[M2[z]] = L[z][M2[z]]
             fr.append(I(a).resize((W * 2, H * 2), 0))
         fr[0].save(P + '/duel%d.gif' % n, save_all=True, append_images=fr[1:], duration=[s[10] for s in d], loop=0)
-        pick = [3, 7, 9, 12, 14, 17, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38]; sheet = Image.new('L', (4 * W, 4 * H), 255)
+        pick = [5 + 2 * i for i in range(16)]; sheet = Image.new('L', (4 * W, 4 * H), 255)
         for i, j in enumerate(pick): sheet.paste(fr[min(j, len(fr) - 1)].resize((W, H), 0), (i % 4 * W, i // 4 * H))
         sheet.save(P + '/duel%d.png' % n)

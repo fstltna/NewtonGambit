@@ -339,10 +339,10 @@
     //         far as shapes, and where they are;  spent, drawn: ticks used
     //         for drawing, and steps drawn
 
-    StartDuel: func(army)
+    StartDuel: func(number)
     begin
         local n := Length(kGbFighters);
-        local d := {steps: kGbDuels[army], at: 0, due: Ticks(), tile: nil, back: nil,
+        local d := {steps: kGbDuels[number], at: 0, due: Ticks(), tile: nil, back: nil,
                     shapes: Array(n, nil), holes: Array(n, nil), spent: 0, drawn: 0};
         self.gToken := self.gToken + 1;
         self.gPhase := 'duel;
@@ -421,6 +421,7 @@
         if n = 1 then :Sound(kGbStepSnd);
         if n = 2 then :Sound(kGbLeapSnd);
         if n = 3 then :Sound(kGbClashSnd);
+        if n = 4 then :Sound(kGbJabSnd);
         if n = 5 then :Sound(kGbGearsSnd);
         if n = 6 then :Sound(kGbLeavesSnd);
         nil;

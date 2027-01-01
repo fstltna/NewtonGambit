@@ -1,6 +1,6 @@
 # NewtonGambit
 
-Version 0.1.0, a prototype. See [CHANGELOG.md](CHANGELOG.md).
+Version 0.2.0, work in progress. See [CHANGELOG.md](CHANGELOG.md).
 
 Chess with animated duels for the MessagePad 2000/2100 (Newton OS 2.1): the Newton version of [HollyGambit](https://github.com/fstltna/HollyGambit).
 
@@ -9,14 +9,14 @@ Chess with animated duels for the MessagePad 2000/2100 (Newton OS 2.1): the Newt
 ## What's in it so far
 
 - Chess for two players on one Newton, with castling, en passant, promotion, checkmate and all the usual draws
-- One duel, a knight taking a pawn, for both armies: Spurgear against an Acorn Scout, and Briarmane against a Tinder
+- Duels between pawns and knights, for both armies: eight in all
 - Undo, turning the board, and a game that is kept when you close it
 
 There is no computer player yet, and the other captures have no duels.
 
 ## Playing
 
-Tap a fighter, then a marked square. Tap a duel to skip it. **New** starts a game or shows either duel without playing for it. The **i** button has Help, About and Prefs (duels and sound on or off).
+Tap a fighter, then a marked square. Tap a duel to skip it. **New** starts a game or shows any duel without playing for it. The **i** button has Help, About and Prefs (duels and sound on or off).
 
 ## Please try on a real Newton
 
@@ -30,9 +30,9 @@ Tap a fighter, then a marked square. Tap a duel to skip it. **New** starts a gam
 
 ## Adding a duel
 
-`tools/make_tiles.py` draws the fighters with HollyGambit's own code and works out each duel step by step; the Newton only shows the steps. Write a function like `knight_takes_pawn` there, then run `python3 tools/make_tiles.py ../HollyGambit preview-folder`, which also writes animated previews.
+`tools/make_tiles.py` draws the fighters with HollyGambit's own code and works out each duel step by step; the Newton only shows the steps. Write a function like `knight_takes_pawn` there, and add it to `duels`, then run `python3 tools/make_tiles.py ../HollyGambit preview-folder`, which also writes animated previews.
 
-The two duels take about 150 KB of pictures. Poses are shared, so later duels with the same fighters cost less.
+The eight duels take about 360 KB of pictures, which stay in the package and use no heap. Poses are shared, so later duels with the same fighters cost less.
 
 ## Building with NTK 1.6.4
 
@@ -58,9 +58,9 @@ Build [tntk](https://github.com/ekoeppen/tntk) with `pkg/newt0-fixes.patch` appl
 
 `python3 tests/test_game.py` runs in a simulated Newton. It compares the legal moves with python-chess in thousands of positions, plays whole games with the pen, and tries duels that are skipped, interrupted or short of memory. With `-p` it tests the compiled package.
 
-On [newton-re](https://github.com/dparnell/newton-re) the package has been installed and both duels played upright (`tests/run.ns`).
+On [newton-re](https://github.com/dparnell/newton-re) the package has been installed and duels played upright (`tests/run.ns`). Version 0.1.0 has been seen running in Einstein, at 8 ms a picture.
 
-**Not tested yet:** Einstein, a real Newton, and building in NTK.
+**Not tested yet:** a real Newton, and building in NTK.
 
 ## License
 

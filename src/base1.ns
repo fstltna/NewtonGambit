@@ -19,7 +19,7 @@
 //  gDuel    the duel on show, or nil; see part 2
 //  gShown   what each square on the screen looks like, to draw only those
 //           that change; nil to draw everything
-//  gPick    what the open popup is for: 'newGame, or the move to promote
+//  gPick    what the open popup is for: 'newGame, 'watch, or the move to promote
 //  gToken   changes whenever the game goes on; timers from before see that
 //           theirs is out of date and do nothing
 //
@@ -348,12 +348,17 @@ DefConst('kGbBase, {
             end
             else
             begin
-                :Unselect();
-                :Paint();
-                self.gWatching := true;             // the game stays as it is
-                self.gMsg := :Challenge(index - 1);
-                :StartDuel(index - 1);
+                self.gPick := 'watch;
+                :Popup(:DuelTitles(), self.views.newGame);
             end;
+        end
+        else if p = 'watch then
+        begin
+            :Unselect();
+            :Paint();
+            self.gWatching := true;                 // the game stays as it is
+            self.gMsg := :DuelTitles()[index] & ".";
+            :StartDuel(index);
         end
         else :Play(p + (kGbQueen - index) * 16384);
         nil;
@@ -372,7 +377,7 @@ DefConst('kGbBase, {
     begin
         :SetupBoard();
         self.gTurned := nil;
-        self.gMsg := "Tap a fighter, then a marked square. Knights fight a duel with the pawns they take.";
+        self.gMsg := "Tap a fighter, then a marked square. Pawns and knights fight duels.";
         nil;
     end,
 
@@ -403,15 +408,17 @@ DefConst('kGbBase, {
         local pc := g.b[m mod 128];
         local army := g.side;
         local foe := g.b[m div 128 mod 128];
-        local duel := pc - army * 6 = kGbKnight and foe > 0 and (foe - 1) mod 6 + 1 = kGbPawn and not self.gDuelsOff;
+        local duel := nil;
         local took;
         :Unselect();
+        // en passant is not a duel: nobody stands on the square
+        if foe > 0 and not self.gDuelsOff then duel := :DuelFor(pc, foe);
         // no marks left around a duel
         if duel and self.gShown then self.views.board:DoDrawing('ChangesNow, []);
         :Make(m);
         took := g.hist[Length(g.hist) - 1][2];
         self.gMsg := :Report(m, pc, took);
-        if duel then return :StartDuel(army);
+        if duel then return :StartDuel(duel);
         if took > 6 then :Sound(kGbLeavesSnd)
         else if took > 0 then :Sound(kGbGearsSnd)
         else :Sound(kGbStepSnd);
@@ -452,7 +459,22 @@ DefConst('kGbBase, {
         return t & ".";
     end,
 
-    Challenge: func(army) :Title(army * 6 + kGbKnight) && "challenges" && :Title((1 - army) * 6 + kGbPawn) & "!",
+    // the number of the duel between two pieces, or nil if there is none yet
+    DuelFor: func(a, v)
+    begin
+        local i := (a - 1) mod 6;
+        local j := (v - 1) mod 6;
+        if i > 1 or j > 1 then return nil;
+        return (a - 1) div 6 * 4 + i * 2 + j;
+    end,
+
+    DuelTitles: func()
+    begin
+        local l := Array(0, nil);
+        for d := 0 to Length(kGbDuels) - 1 do
+            AddArraySlot(l, kGbNames[d div 4 * 6 + d div 2 mod 2 + 1] && "takes" && kGbNames[(1 - d div 4) * 6 + d mod 2 + 1]);
+        return l;
+    end,
 
     // ---------------- the pen ----------------
 

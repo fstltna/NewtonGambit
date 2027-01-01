@@ -3,10 +3,11 @@
     python3 tests/test_game.py [-p] [folder for pictures]
 
 -p tests NewtonGambit.pkg instead of the source."""
-import sys, random, textwrap
+import re, sys, random, textwrap
 import chess, newton
 from newton import *
 if '-p' in sys.argv: sys.argv.remove('-p'); newton.PKG = os.path.join(HERE, '..', 'NewtonGambit.pkg')
+VERSION = re.search(r'kGbVersion, "(.*?)"', open(os.path.join(HERE, '..', 'src', 'views.ns')).read()).group(1)
 PICS = sys.argv[1] if len(sys.argv) > 1 else None; rng = random.Random(3)
 def ok(n): e = getattr(n.ip, 'errors', []); assert not e, e
 def send(n, m, *a): return n.ip.send(n.base, m, list(a))
@@ -72,9 +73,10 @@ def play(n, board, m, skip=False):
     tap(n, f); assert n.v('gSel') == f and {x // 128 % 128 for x in n.v('gMarks')} == {SQ(x.to_square) for x in board.legal_moves if x.from_square == m.from_square}
     tap(n, t)
     if m.promotion: assert n.popup[0] == ['Queen', 'Rook', 'Bishop', 'Knight']; n.pick(['', '', 'Knight', 'Bishop', 'Rook', 'Queen'][m.promotion])
-    board.push(m); duel = k == 2 and v == 1 and not n.v('gDuelsOff'); assert (phase(n) == 'duel') == duel
+    board.push(m); duel = k in (1, 2) and v in (1, 2) and not n.v('gDuelsOff'); assert (phase(n) == 'duel') == duel
     if duel:
-        assert text(n, 'status') == 'A duel!' and ('Spurgear' if who == 0 else 'Briarmane') in text(n, 'message')
+        assert text(n, 'status') == 'A duel!' and ('takes' in text(n, 'message'))
+        want = n.v('kGbDuels') if newton.PKG else n.ip.g['kgbduels']; assert n.v('gDuel')[sym('steps')] is want[who * 4 + (k - 1) * 2 + v - 1]
         if skip: n.run(rng.randrange(3000)); tap(n, 55) if phase(n) == 'duel' else None; assert phase(n) != 'duel'
         else: finish(n)
     ok(n); same(n, board); w = over(board); assert G(n, 'winner') == w and phase(n) == ('play' if w is None else 'over'), (board.fen(), w, G(n, 'winner'))
@@ -84,7 +86,7 @@ for q in range(12):
     n.click('New'); n.pick('New game'); board = chess.Board()
     if q % 3 == 2: n.click('Turn')
     while over(board) is None and len(board.move_stack) < 400:
-        L = list(board.legal_moves); d = [m for m in L if board.piece_type_at(m.from_square) == 2 and board.piece_type_at(m.to_square) == 1]; x = [m for m in L if board.is_capture(m)]
+        L = list(board.legal_moves); d = [m for m in L if board.piece_type_at(m.from_square) in (1, 2) and board.piece_type_at(m.to_square) in (1, 2)]; x = [m for m in L if board.is_capture(m)]
         m = rng.choice(d or (x if x and rng.random() < .5 else L)); duels += bool(d); play(n, board, m, skip=rng.random() < .7)
         if rng.random() < .05: n.click('Undo'); board.pop(); same(n, board); assert G(n, 'winner') is None
     e = text(n, 'message').split('. ', 1)[1] if G(n, 'winner') is not None else 'stopped'; ends[G(n, 'why')] = ends.get(G(n, 'why'), 0) + 1
@@ -112,19 +114,20 @@ n.click('Undo'); tap(n, 81); tap(n, 91); n.ip.send(n.popup[1], 'pickCancelledScr
 
 # --- a duel: its steps, what a slow Newton does, skipping, closing in the middle, no memory
 def start(n): n.click('New'); n.pick('New game'); board = setup(n, 'rnbqkbnr/ppp1pppp/8/3p4/8/2N5/PPPPPPPP/R1BQKBNR w KQkq - 0 1'); tap(n, 43); tap(n, 64); assert phase(n) == 'duel'; return board
-steps = n.v('kGbDuels')[0] if newton.PKG else n.ip.g['kgbduels'][0]
+steps = n.v('kGbDuels')[2] if newton.PKG else n.ip.g['kgbduels'][2]
 for rate in (10 ** 9, 20000):
     n = Newton(seed=3); n.rate = rate; start(n); n.tiles.clear(); t = n.ms(); finish(n); assert len(n.tiles) == len(steps)
     print('a duel at %d codes a second: %.1f s, planned %.1f' % (rate, (n.ms() - t) / 1000, sum(s[10] for s in steps) / 1000))
 assert G(n, 'b')[64] == 2 and G(n, 'b')[43] == 0 and G(n, 'hist')[0][2] == 7
-send(n, 'ShowPages', 'x', Arr([send(n, 'AboutText')])); assert 'ms to draw' in n.v('gPageView')[sym('text')] and '0.1.0' in n.v('gPageView')[sym('text')]; n.click('OK', n.v('gTextSlip'))
+send(n, 'ShowPages', 'x', Arr([send(n, 'AboutText')])); assert 'ms to draw' in n.v('gPageView')[sym('text')] and VERSION in n.v('gPageView')[sym('text')]; n.click('OK', n.v('gTextSlip'))
 start(n); n.run(900); shot(n, 'duel'); tk = n.v('gToken'); tap(n, 55); assert phase(n) == 'play' and n.v('gToken') != tk; c = len(n.tiles); n.run(5000); assert len(n.tiles) == c
 start(n); n.run(500); n.click('Undo'); assert phase(n) == 'play' and G(n, 'b')[43] == 2
 start(n); n.run(500); p = n.prefs; n.close(n.base); n.run(5000); ok(n); n = Newton(seed=3, prefs=p); assert phase(n) == 'play' and G(n, 'b')[64] == 2 and G(n, 'side') == 1
 n.click('New'); n.pick('New game'); setup(n, 'rnbqkbnr/ppp1pppp/8/3p4/8/2N5/PPPPPPPP/R1BQKBNR w KQkq - 0 1'); tap(n, 43); n.nomemory = True
 send(n, 'Tap', 64); assert n.ip.errors == ['no memory'] and phase(n) == 'play' and G(n, 'side') == 1; n.ip.errors.clear(); n.nomemory = False
-for k, who in ((1, 'Spurgear'), (2, 'Briarmane')):      # only watching changes nothing
-    b = list(G(n, 'b')); n.click('New'); n.pick('Watch ' + who); assert phase(n) == 'duel' and text(n, 'message').startswith(who); n.run(300); finish(n); assert list(G(n, 'b')) == b and phase(n) == 'play'
+for k in range(8):                                      # only watching changes nothing
+    b = list(G(n, 'b')); n.click('New'); n.pick('Watch'); assert len(n.popup[0]) == 8; name = n.popup[0][k]; n.pick(name); assert phase(n) == 'duel' and text(n, 'message') == name + '.'
+    n.tiles.clear(); finish(n); assert list(G(n, 'b')) == b and phase(n) == 'play' and len(n.tiles) > 30
 
 # --- prefs, help, two sizes of screen, nothing overlapping
 info = next(k for k in n.base[sym('kids')] if n.ip.lookup(k, sym('DoInfoHelp'), False)[1])
